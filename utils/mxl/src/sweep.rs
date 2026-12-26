@@ -197,6 +197,7 @@ fn sweep_flow(folder: &Path, idle: Duration) -> Fate {
         }
     }
     bytes += remove_new_data(folder);
+    let _ = fs::remove_file(folder.join(readers::READ_STAMP));
     drop(lock);
     let _ = fs::remove_dir(folder);
     Fate::Removed(bytes)

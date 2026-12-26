@@ -35,6 +35,8 @@ pub struct MxlFlow {
     pub write_head: AtomicUsize,
     pub(crate) write_sequence: AtomicU64,
     pub(crate) write_lock: Mutex<()>,
+    /// The mark of the readers of this process (readers.rs).
+    pub(crate) reader_mark: readers::ReaderMark,
     /// The clock lock of the write head and the dropout counters (clock.rs).
     pub(crate) clock: FlowClock,
     /// The waveform bins and the meters of the ring (view.rs).

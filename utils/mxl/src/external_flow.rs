@@ -117,6 +117,7 @@ impl ExtFlow {
             if !self.same_shape(&header) {
                 return None;
             }
+            readers::mark_folder(&self.dir);
             return Some(header.write_head as usize % self.buffer_length.max(1));
         }
         Some((self.write_index()? % self.buffer_length as u64) as usize)
@@ -150,6 +151,9 @@ impl ExtFlow {
         let buffer_length = self.buffer_length;
         let file = if self.is_native() { "ring.data" } else { "channels" };
         let Ok(mut ring_file) = File::open(self.dir.join(file)) else { return Vec::new() };
+        if self.is_native() {
+            readers::mark_folder(&self.dir);
+        }
         (0..self.channel_count)
             .map(|channel| {
                 let mut out = Vec::with_capacity(count);

@@ -60,7 +60,8 @@ thread_local! {
     static FACTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Runs `look`, which finds flows only for their facts (label, channels, rate): no flow is asked for its ring.
+/// Runs `look`, which finds flows only for their facts (label, channels, rate), or samples them as a monitor does: no
+/// flow is asked for its ring, and no read leaves its mark (readers.rs).
 ///
 /// Why: a list of all flows (the NMOS (Networked Media Open Specifications) node, the AES67 transmitters, DISCOVERY) asked each flow for its ring, so every
 /// ring was made at the start and every place ran its worker, with nobody listening (Ward-Beck-Audio-Tap#38).
@@ -71,13 +72,18 @@ pub fn facts_only<Answer>(look: impl FnOnce() -> Answer) -> Answer {
     answer
 }
 
+/// Gives true while this thread is inside `facts_only`. Why: `want_remote` and the reader marks ask it.
+pub(crate) fn facts_only_now() -> bool {
+    FACTS.get()
+}
+
 /// Asks the writer of the unborn flow `flow_id` (in another process) for its ring, at most one time each 2 s for each
 /// flow, on a short thread of its own (the caller never waits). Does nothing without the hook (one process).
 ///
 /// Why: a finder (the engine's `external_flow`, the shared-memory finder of a process) calls it when it sees the
 /// flow_def.json of a flow with no ring. The ring is there at its next look.
 pub fn want_remote(flow_id: &str) {
-    if FACTS.get() {
+    if facts_only_now() {
         return;
     }
     let Some(hook) = REMOTE_BIRTH.get().copied() else { return };
@@ -187,7 +193,8 @@ impl MxlFlow {
         quantum: usize,
         kind: &str,
     ) -> MxlFlow {
-        let files = FlowFiles::new(join(&join(shared_memory_base, domain_id), flow_id), channel_count * buffer_length * 4);
+        let folder = join(&join(shared_memory_base, domain_id), flow_id);
+        let files = FlowFiles::new(folder.clone(), channel_count * buffer_length * 4);
         let flow = MxlFlow {
             flow_id: flow_id.to_string(),
             label: label.to_string(),
@@ -202,6 +209,7 @@ impl MxlFlow {
             write_head: AtomicUsize::new(0),
             write_sequence: AtomicU64::new(0),
             write_lock: Mutex::new(()),
+            reader_mark: readers::ReaderMark::new(Path::new(&folder)),
             clock: FlowClock::new(),
             views: FlowViews::new(channel_count),
         };
@@ -251,6 +259,8 @@ impl MxlFlow {
         // The flag changes under the write lock: a reader that holds the maps sees the flag that goes with them.
         self.files.closed.store(false, Ordering::Release);
         self.files.born.store(true, Ordering::Release);
+        // The want that made the ring is its first read: its reader has READ_KEEP to come.
+        readers::touch(&Path::new(&self.files.flow_directory).join(readers::READ_STAMP));
     }
 
     /// Writes the flow_def.json of an unborn flow (with `"unborn": true`, no ring) when `rings_listed()`. Errors are

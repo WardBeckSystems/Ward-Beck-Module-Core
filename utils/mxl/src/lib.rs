@@ -17,6 +17,7 @@
 //! - files.rs: the three files of a flow and their memory maps.
 //! - write.rs: the writers of samples.
 //! - read.rs: the readers of samples and of the header.
+//! - readers.rs: the reader mark: a writer can learn whether anybody still reads its flow.
 //! - clock.rs: the lock of the write head to TAI and the dropout counters.
 //! - view.rs: what the API (Application Programming Interface) shows of a flow: the waveform bins, the meters, the ring snapshot, the sample slices.
 //! - clocked.rs: `ClockedWriter`, a running cursor on the TAI media clock for the receivers (AES67, NDI (Network Device Interface)), with slips.
@@ -43,6 +44,7 @@ mod helpers;
 mod home;
 mod ids;
 mod read;
+mod readers;
 mod ringmap;
 mod sweep;
 mod view;

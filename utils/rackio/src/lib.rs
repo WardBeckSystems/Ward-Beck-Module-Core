@@ -72,7 +72,13 @@ impl Reader {
     }
     /// Gives the write head of the flow, or None when an external writer gives none. Why: the module reads up to it.
     pub fn head(&self) -> Option<usize> {
-        match self { Reader::Own(flow) => Some(flow.write_head()), Reader::Ext(flow) => flow.write_head() }
+        match self {
+            Reader::Own(flow) => {
+                flow.mark_read();
+                Some(flow.write_head())
+            }
+            Reader::Ext(flow) => flow.write_head(),
+        }
     }
     /// Gives a watch of the flow's commits (wbs_mxl wake.rs), or None (an unborn flow, the CBC (Canadian Broadcasting Corporation) layout, not Linux).
     ///
