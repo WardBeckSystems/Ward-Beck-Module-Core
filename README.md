@@ -41,7 +41,7 @@ Change it here, tag a new version, then move the `core` submodule of the Audio T
 repositories that need the change. The Audio Tap patches this git address to its `core` folder, so the Tap always builds
 what the submodule holds.
 
-The first commit is a copy of these folders as they were in the Audio Tap at commit `504ff0f`; their earlier history is
+The first commit is a copy of these folders as they were in the Audio Tap at commit `a3a47d0`; their earlier history is
 there.
 
 Apache-2.0. See `LICENSE` and `NOTICE`.
