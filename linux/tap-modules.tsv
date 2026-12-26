@@ -86,6 +86,8 @@ captions	MOIP	-	anc,aoip,discovery
 ndi	MOIP	ndi	-
 # WEB RTC and CODEC LINK have no line in racks.toml: they run in the engine process
 engine	MOIP	webrtc,codec	-
+transport-in	MOIP	transportstream	-
+transport-out	MOIP	transportstream	-
 pipeline	MXL	pipeline	-
 explorer	MXL	mxlexplorer	-
 cbc	MXL	cbc	-
