@@ -91,6 +91,7 @@ impl MxlFlow {
     /// count (docs/ELASTIC-DSP.md R4, Tap #17).
     pub fn read_planar_into(&self, start: usize, count: usize, out: &mut Vec<Vec<f32>>) {
         self.birth();
+        self.mark_read();
         let count = count.min(self.buffer_length);
         let maps = self.maps.read().unwrap();
         out.resize_with(self.channel_count, Vec::new);

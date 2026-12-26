@@ -42,6 +42,7 @@ pub struct HeldRing {
     flow: ExtFlow,
     native_paths: (PathBuf, PathBuf),
     continuous_paths: (PathBuf, PathBuf),
+    reader_mark: readers::ReaderMark,
     /// The reader's own (no other reader takes it): a lock only because a plan of readers is shared between threads.
     state: Mutex<State>,
 }
@@ -72,7 +73,8 @@ impl HeldRing {
     pub fn new(flow: ExtFlow) -> HeldRing {
         let pair = |first: &str, second: &str| (flow.dir.join(first), flow.dir.join(second));
         let (native_paths, continuous_paths) = (pair("ring.header", "ring.data"), pair("data", "channels"));
-        let held_ring = HeldRing { flow, native_paths, continuous_paths, state: Mutex::default() };
+        let reader_mark = readers::ReaderMark::new(&flow.dir);
+        let held_ring = HeldRing { flow, native_paths, continuous_paths, reader_mark, state: Mutex::default() };
         held_ring.hold(&mut held_ring.state());
         held_ring
     }
@@ -124,6 +126,10 @@ impl HeldRing {
         let state = &mut *self.state();
         self.hold(state);
         let Some(held) = &state.held else { return self.flow.write_head() };
+        if matches!(held, Held::Native(_)) {
+            // Also while the head stands still: a writer that stopped for want of readers starts again.
+            self.reader_mark.mark();
+        }
         let mut head = self.held_head(held);
         if (head.is_none() || head == state.head) && state.looked.is_none_or(|looked| looked.elapsed() >= LOOK_AGAIN) {
             state.looked = Some(Instant::now());

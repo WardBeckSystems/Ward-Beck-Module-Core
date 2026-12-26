@@ -21,6 +21,7 @@ pub struct RingMap {
     pub channel_count: usize,
     pub buffer_length: usize,
     pub sample_rate: u32,
+    reader_mark: readers::ReaderMark,
     _lock: File,
 }
 
@@ -80,7 +81,7 @@ impl RingMap {
         // over the old one (files.rs), so this map keeps its own file and never faults.
         let data = unsafe { memmap2::MmapOptions::new().len(size).map(&data_file).ok()? };
         let ids = (file_id(&header_file.metadata().ok()?), file_id(&data_file.metadata().ok()?));
-        Some(RingMap { header, data, ids, channel_count, buffer_length, sample_rate: ring_header.sample_rate, _lock: lock })
+        Some(RingMap { header, data, ids, channel_count, buffer_length, sample_rate: ring_header.sample_rate, reader_mark: readers::ReaderMark::new(folder), _lock: lock })
     }
 
     /// Gives true while the folder `dir` still has the files that this map holds (not made again, not removed).
@@ -123,6 +124,7 @@ impl RingMap {
     ///
     /// Why: the reader reads up to it; the writer stores it after the samples of each commit (write.rs).
     pub fn head(&self) -> usize {
+        self.reader_mark.mark();
         // SAFETY: the map is HEADER_SIZE bytes and page-aligned, so bytes 8 … 11 are an aligned u32 the writer stores.
         let write_head = unsafe { &*(self.header.as_ptr().add(8) as *const AtomicU32) }.load(Ordering::Acquire);
         write_head as usize % self.buffer_length

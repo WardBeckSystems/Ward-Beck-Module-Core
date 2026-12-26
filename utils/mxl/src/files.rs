@@ -212,6 +212,7 @@ impl FlowFiles {
             let _ = fs::remove_file(path);
         }
         sweep::remove_new_data(std::path::Path::new(&self.flow_directory));
+        let _ = fs::remove_file(std::path::Path::new(&self.flow_directory).join(readers::READ_STAMP));
         let _ = fs::remove_dir(&self.flow_directory);
     }
 }
