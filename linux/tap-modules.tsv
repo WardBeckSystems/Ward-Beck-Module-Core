@@ -120,3 +120,4 @@ lighting	VIDEO	vblighting	-
 x-blackmagic	VIDEO	-	-
 x-vlc	VIDEO	vbvlc	-
 x-companions	VIDEO	vbcompanions	-
+x-blackmagic	VIDEO	vbtally	-
