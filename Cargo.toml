@@ -1,0 +1,41 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+# The crates that the Ward-Beck module repositories and the Audio Tap share: the plugin contract and the utility
+# libraries. A module repository takes them from here by git tag, so that a clone of the module alone builds and passes
+# its tests. The Audio Tap mounts this repository as its submodule core/ and patches the git address to that folder
+# (WardBeckSystems/Ward-Beck-Audio-Tap#101).
+[workspace]
+members = ["plugin", "utils/*"]
+resolver = "2"
+
+[workspace.package]
+version = "26.12.22"
+edition = "2021"
+license-file = "LICENSE"
+publish = false
+
+[workspace.dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+socket2 = { version = "0.5", features = ["all"] }
+memmap2 = "0.9"
+libc = "0.2"
+ureq = { version = "2", default-features = false }
+# The APK PTP (Precision Time Protocol) sniffer. The Audio Tap patches this address to its own submodule PTP/.
+apkaudio-ptp = { git = "https://github.com/LikeDotAudio/APK.plugin.clock.PTP", rev = "4624c5e08e0d4961e5bc60061917c0aa81381bf1", default-features = false }
+# utilities
+wbs-log = { path = "utils/log" }
+wbs-samples = { path = "utils/samples" }
+wbs-sys = { path = "utils/sys" }
+wbs-common = { path = "utils/common" }
+wbs-values = { path = "utils/values" }
+wbs-net = { path = "utils/net" }
+wbs-rackio = { path = "utils/rackio" }
+wbs-sdp = { path = "utils/sdp" }
+wbs-nmos-model = { path = "utils/nmos-model" }
+wbs-tally = { path = "utils/tally" }
+wbs-plugin-build = { path = "utils/plugin-build" }
+# the golden-file tests of the engines (dev-dependency only)
+wbs-golden = { path = "utils/golden" }
+# the contract
+wbs-plugin = { path = "plugin" }
+# the MXL (Media eXchange Layer) reader and writer
+wbs-mxl = { path = "utils/mxl" }

@@ -1,0 +1,26 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+# Tests: the shared crates build and pass their tests from a fresh clone of this repository alone, with the committed
+# lock file and the toolchain of rust-toolchain.toml (WardBeckSystems/Ward-Beck-Audio-Tap#101).
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - name: The lock file holds only what this repository builds
+        run: "! grep -q 'patch.unused' Cargo.lock"
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev pkg-config libclang-dev
+      - name: Tests
+        run: cargo test --locked --workspace
