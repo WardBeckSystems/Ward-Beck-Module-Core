@@ -167,6 +167,18 @@ pub trait Mxl: Send + Sync {
 }
 slot!(Mxl, mxl, provide_mxl, MXL, NoMxl);
 
+/// What one look at a grain flow tells: see `MxlSdk::picture_probe`. Why: the changeover (M445) probes video and
+/// ancillary data flows with it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PictureProbe {
+    /// the index of the newest grain; it stands still when the writer stops
+    pub head: u64,
+    /// the mean luma of a v210 picture, per cent of the legal range (0 is black, 100 is white); None for other grains
+    pub luma_percent: Option<f64>,
+    /// a number made from the bytes of the newest grain: equal for equal grains
+    pub fingerprint: u64,
+}
+
 /// The MXL reader and writer (apps/mxl-sdk): the official MXL SDK (Software Development Kit) (submodule MXL-SDK, github.com/dmf-mxl/mxl) with
 /// no change, beside the WBS reader and writer (apps/mxl).
 ///
@@ -213,6 +225,11 @@ pub trait MxlSdk: Send + Sync {
     /// grains). Gives the last index read and the grains (each from the Length field on).
     /// Why: a chat seat reads its talker's MXL flow with it.
     fn data_read(&self, _flow_id: &str, _after: u64) -> Result<(u64, Vec<Vec<u8>>), String> {
+        Err("no MXL SDK in this Tap".into())
+    }
+    /// Looks at the newest grain of a video or ancillary data flow: head index, mean luma and fingerprint.
+    /// Why: black, frozen and lost pictures are judged from it, with no picture decoder and no page open.
+    fn picture_probe(&self, _flow_id: &str) -> Result<PictureProbe, String> {
         Err("no MXL SDK in this Tap".into())
     }
 }
