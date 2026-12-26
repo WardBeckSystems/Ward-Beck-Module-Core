@@ -26,6 +26,7 @@ coms	MONITORING	ifb	filters
 venues	MONITORING	loudspeakers	-
 -	MONITORING	crossover	-
 coms	INTERCOM	coms	filters
+telephone	INTERCOM	telephone	-
 microcom	INTERCOM	-	-
 c303	INTERCOM	-	anc,aoip,discovery,coms
 timer	TURRETS	speaker	aoip,discovery
