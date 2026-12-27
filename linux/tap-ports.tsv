@@ -34,7 +34,11 @@ never    tcp    7891-7898   tap     panel-turret    wbs-bind  token        One p
 never    tcp    ephemeral   tap     rack            loopback  secret       Rack processes, reached by the Tap itself
 never    udp    any         tap     ptz-freed       asked     unfiltered   PTZ FreeD read-back, on the address you give
 never    udp    any         tap     ptz-tsl         asked     unfiltered   PTZ tally in (TSL), on the address you give
+never    udp    any         tap     tally-tsl-in    asked     unfiltered   TALLY's TSL inputs, on the address you give
+never    tcp    any         tap     tally-tsl-in    asked     unfiltered   TALLY's TSL inputs, on the address you give
+never    udp    any         tap     transport-in    asked     unfiltered   MOIP transport stream receiver; open it yourself for unicast behind a firewall
 never    udp    ephemeral   tap     webrtc          host      session      WEB RTC media, one port each session
+never    udp    ephemeral   tap     telephone       host      unfiltered   TELEPHONE lines: SIP to your exchange and the call audio
 never    udp    5060        tap     sip             every     any          SIP announcements (multicast)
 never    udp    5200-5218   tap     codec-rtp       every     unfiltered   CODEC LINK receive; open it yourself for unicast behind a firewall
 listen   udp    319         tap     ptp-event       every     any          PTP event (the PTP sniffer)
