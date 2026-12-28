@@ -15,6 +15,7 @@
 //! plugged-in plugins and sends the requests to them.
 
 pub mod batch;
+pub mod blocks;
 pub mod buses;
 pub mod params;
 pub mod path;
