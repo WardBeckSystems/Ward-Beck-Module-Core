@@ -58,6 +58,25 @@ fn a_slip_counts_in_the_header() {
     let _ = fs::remove_dir_all(&base);
 }
 
+/// A network writer's cursor that jumps back to "now" while it runs counts one underrun on its flow (XTM.WBSps.ca#280);
+/// its first block and the blocks that follow each other count nothing.
+#[test]
+fn a_reanchor_of_a_network_writer_counts_on_the_flow() {
+    let base = base("reanchor");
+    let flow = MxlFlow::new(&base, "dom", "wbs-flow-reanchor", "REANCHOR", 48000, 1, 48000, 256, "receiver");
+    flow.birth();
+    let mut writer = ClockedWriter::default();
+    let block = [vec![0.0; 48]];
+    let now = media_now(48000);
+    writer.write_at(&flow, now, &block);
+    writer.write_at(&flow, now + 48, &block);
+    assert_eq!((writer.slips, flow.header().underrun_count), (0, 0));
+    // 0.2 s later on the clock with no block between: the cursor jumps.
+    writer.write_at(&flow, now + 9600, &block);
+    assert_eq!((writer.slips, flow.header().underrun_count), (1, 1));
+    let _ = fs::remove_dir_all(&base);
+}
+
 /// Writers that make one flow's files at the same time, each with another size, never fault: each makes its new
 /// ring.data under its own name before the rename.
 ///

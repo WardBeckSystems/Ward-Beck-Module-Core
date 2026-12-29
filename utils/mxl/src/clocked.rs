@@ -123,8 +123,14 @@ impl ClockedWriter {
         if frame_count == 0 {
             return;
         }
+        let (slips, written_nanoseconds) = (self.slips, flow.header().tai_timestamp_ns);
         let at = self.place(now, frame_count, flow.sample_rate);
         write_planar_at(flow, at, channels);
+        // The cursor's jump back to "now" counts on the flow, where the slips of each flow are read (XTM.WBSps.ca#280);
+        // as for each writer, a start after a stop is no slip.
+        if self.slips > slips && crate::current_tai_ns().saturating_sub(written_nanoseconds) as f64 <= crate::DROPOUT_MAXIMUM_SECONDS * 1e9 {
+            flow.count_underrun();
+        }
     }
 
     /// Gives what to do with a packet of `n` samples that arrives at `now`: the place that follows the last packet,
