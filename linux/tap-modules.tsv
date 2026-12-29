@@ -115,6 +115,7 @@ programme	ANALYZERS	-	-
 watermark	ANALYZERS	nielsen	-
 bpm	ANALYZERS	-	-
 spectrolith	ANALYZERS	-	-
+room-response	ANALYZERS	scanalyzers	-
 ltc	ANALYZERS	tcreaders	-
 engine	ANALYZERS	meterbunch	-
 -	ANALYZERS	loudness,data,scanalyzers,analyzer,meterpanel	-
