@@ -683,4 +683,38 @@ mod tests {
         let (reply, _) = device.invoke(99, (1, 1), &json!({}), &EchoHost);
         assert_eq!(reply["status"], 404);
     }
+
+    /// Each method identifier reaches its own method (methods.rs), by the reply that only that method gives.
+    #[test]
+    fn each_method_identifier_reaches_its_own_method() {
+        let mut device = coms_device();
+        device.add_params(&[Param::action("coms", "coms/talkback/all/on", "M451 · ALL ON").write("/api/coms", r#"{"all": true}"#)]);
+        let host = ParameterHost(std::sync::Mutex::new(Value::Null), true);
+        // Object 1: the root block; 2: the device manager; 3: the class manager; 4 and 5: endpoints; 6: an action.
+        let members = json!({"id": {"level": 2, "index": 2}, "index": 0});
+        let cases: [(u32, (u32, u32), Value, &str); 17] = [
+            (4, (1, 1), json!({"id": {"level": 1, "index": 5}}), r#""value":"coms""#),
+            (4, (1, 2), json!({"id": {"level": 1, "index": 6}, "value": "LINES"}), r#"{"status":200}"#),
+            (1, (1, 3), members.clone(), r#""role":"DeviceManager""#),
+            (1, (1, 4), members.clone(), "read-only sequence"),
+            (1, (1, 5), members.clone(), "read-only sequence"),
+            (1, (1, 6), members.clone(), "read-only sequence"),
+            (1, (1, 7), members.clone(), r#""value":5"#),
+            (1, (2, 1), json!({}), r#""role":"ClassManager""#),
+            (1, (2, 2), json!({"path": ["coms-names"]}), r#""oid":5"#),
+            (1, (2, 3), json!({"role": "COMS-NAMES", "matchWholeString": true}), r#""oid":5"#),
+            (1, (2, 4), json!({"classId": [1, 3, 2]}), r#""role":"ClassManager""#),
+            (3, (3, 1), json!({"classId": [1, 1]}), r#""name":"NcBlock""#),
+            (3, (3, 2), json!({"name": "NcString"}), r#""name":"NcString""#),
+            (6, (3, 1), json!({}), r#"{"status":200,"value":null}"#),
+            (4, (3, 1), json!({}), "/api/coms has no POST"),
+            (2, (3, 1), json!({}), "no such method"),
+            (4, (2, 1), json!({}), "no method 2m1 on WbsApiEndpoint"),
+        ];
+        for (oid, method, arguments, expected) in cases {
+            let (reply, _) = device.invoke(oid, method, &arguments, &host);
+            assert!(reply.to_string().contains(expected), "object {oid} method {method:?}: {reply}");
+        }
+        // (4, _) on a status monitor: bcp008_monitors_are_objects_in_blocks.
+    }
 }
