@@ -14,6 +14,8 @@ pub use wbs_common::demand;
 pub use wbs_common::rt;
 /// The dropout counts of the loops (late passes, live-edge jumps). Why: docs/ELASTIC-DSP.md (DSP (Digital Signal Processing)) step 1 (Tap #17).
 /// The clock of a mixing module. Why: an input in a loop must not stop the mixer.
+/// The loop that the audio workers share (XTM (Ward-Beck XTM console) issue 301).
+pub mod block_loop;
 pub mod lead;
 pub mod manifest;
 pub mod dropouts;
