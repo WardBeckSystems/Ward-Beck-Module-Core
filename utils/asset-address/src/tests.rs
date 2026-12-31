@@ -125,7 +125,7 @@ fn an_imported_file_has_the_address_of_its_record_until_another_file_takes_its_p
     assert_eq!(identity_of(&path), Some(Identity { address: address(TAKE), is_quarantined: false }));
     std::fs::write(&path, b"something else that is longer than before, and no WAVE file").unwrap();
     assert_eq!(identity_of(&path), None);
-    // The UUID in this file was refused, because other audio had it already.
+    // The UUID (Universally Unique Identifier) in this file was refused, because other audio had it already.
     let path = folder.wave("refused.wav", Some(OTHER));
     record(&path, TAKE, "quarantined");
     assert_eq!(identity_of(&path), Some(Identity { address: address(TAKE), is_quarantined: true }));
@@ -174,7 +174,8 @@ fn a_moved_file_is_found_again_in_the_library() {
     assert_eq!(references.shown(&tracks[0]), "take.wav");
     let followed = follow(&mut references, &folder, &["night/new name.wav"], &tracks);
     assert_eq!(followed[&tracks[0]], "night/new name.wav");
-    assert_eq!(references.problem(&folder.0, "night/new name.wav"), None);
+    assert_eq!(References::default().load(&folder.0, &paths, &assets, ["night/new name.wav"].into_iter()), ["night/new name.wav"]);
+    assert_eq!(references.problem("night/new name.wav"), None);
 }
 
 #[test]
@@ -202,9 +203,9 @@ fn another_file_at_the_old_place_is_not_taken_for_it() {
         assert_eq!(follow(&mut references, &folder, &["take.wav"], &tracks)["take.wav"], lost);
         let (again, tracks) = opened(&folder, &saved.0, &saved.1);
         assert_eq!(tracks, [lost.clone()]);
-        assert!(again.problem(&folder.0, &lost).unwrap().contains("another one: pick it again"));
+        assert!(again.problem(&lost).unwrap().contains("another one: pick it again"));
         // The reference is saved as it was, beside one to the new file at the same place.
-        references.note("take.wav", other.map(address));
+        assert_eq!(references.pick("take.wav", other.map(address)), Followed::new());
         let both = references.saved(&[lost.clone(), "take.wav".into()]);
         assert_eq!(both.0, ["take.wav", "take.wav"]);
         assert_eq!((&both.1[0]["address"], &both.1[1]["address"]), (&json!(lost), &other.map_or(Value::Null, |uuid| json!(format!("urn:uuid:{uuid}")))));
@@ -237,7 +238,7 @@ fn the_catalogue_is_asked_for_what_the_library_does_not_have() {
         answer.clone()
     });
     assert_eq!(ask(&mut references, Answer::Unknown("it starts".into())), (Followed::new(), false));
-    assert_eq!(references.problem(&library.0, &lost).unwrap(), "not found: it was last at take.wav (it starts)");
+    assert_eq!(references.problem(&lost).unwrap(), "not found: it was last at take.wav (it starts)");
     // Nothing is forgotten: the drive can come back.
     assert_eq!(ask(&mut references, Answer::NotFound(String::new())), (Followed::new(), true));
     assert_eq!(references.saved(&tracks), (texts(&["take.wav"]), saved));
@@ -245,7 +246,7 @@ fn the_catalogue_is_asked_for_what_the_library_does_not_have() {
     let (followed, is_complete) = ask(&mut copy, Answer::Found(path.clone()));
     assert_eq!((followed[&lost].as_str(), is_complete), (path.to_str().unwrap(), true));
     // A person picked another file while the catalogue looked.
-    references.note("picked.wav", Some(address(OTHER)));
+    assert_eq!(references.pick("picked.wav", Some(address(OTHER))), Followed::new());
     references.absorb(copy, &followed);
     let (paths, assets) = references.saved(&[followed[&lost].clone(), "picked.wav".into()]);
     assert_eq!((paths[0].as_str(), &assets[0]["address"], &assets[1]["address"]), (path.to_str().unwrap(), &json!(lost), &json!(format!("urn:uuid:{OTHER}"))));
@@ -272,5 +273,44 @@ fn a_file_is_replaced_as_a_whole() {
     replace_file(&path, "second").unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
     assert!(replace_file(&folder.0.join("no folder/list.json"), "x").is_err());
+    let mut permissions = path.metadata().unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&path, permissions).unwrap();
+    assert!(replace_file(&path, "third").is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
     assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1, "nothing is left beside it");
+}
+
+/// The catalogue is in a program that starts later than the one that asks.
+#[test]
+fn a_seeker_asks_again_until_everything_is_told() {
+    static SEEKER: Seeker = Seeker::new();
+    static ROUNDS: std::sync::Mutex<Vec<bool>> = std::sync::Mutex::new(Vec::new());
+    let seek = || SEEKER.seek("test-seek", || Some((PathBuf::new(), References::default(), if ROUNDS.lock().unwrap().len() < 2 { vec![format!("urn:uuid:{TAKE}")] } else { vec![] })), |_, references, followed| {
+        assert!(followed.is_empty());
+        ROUNDS.lock().unwrap().push(references.problem(&format!("urn:uuid:{TAKE}")).unwrap().contains("does not run"));
+    });
+    let wait = |rounds: usize| (0..500).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        ROUNDS.lock().unwrap().len() == rounds
+    });
+    seek();
+    assert!(wait(1));
+    // It waits now. Another call does not start a second one: it ends the wait.
+    seek();
+    assert!(wait(2));
+    assert_eq!(*ROUNDS.lock().unwrap(), [true, true]);
+}
+
+/// The file was replaced, and a person picks the new one before the program looked again. The other entries mean the old one.
+#[test]
+fn a_pick_changes_only_its_own_entry() {
+    let folder = Folder::new("pick");
+    folder.wave("take.wav", Some(TAKE));
+    let (mut references, _) = opened(&folder, &texts(&["take.wav"]), &Value::Null);
+    assert_eq!(references.pick("take.wav", Some(address(TAKE))), Followed::new());
+    let lost = format!("urn:uuid:{TAKE}");
+    assert_eq!(references.pick("take.wav", Some(address(OTHER)))["take.wav"], lost);
+    assert!(references.problem(&lost).unwrap().contains("another one"));
+    assert_eq!(references.saved(&[lost, "take.wav".into()]).1[1]["address"], format!("urn:uuid:{OTHER}"));
 }

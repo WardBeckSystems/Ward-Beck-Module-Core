@@ -8,6 +8,7 @@
 //! - search.rs: the files under some folders that have an address.
 //! - ask.rs: asks the asset catalogue of the Tap where a file is now (`GET /api/catalogue?address=`).
 //! - references.rs: a saved list of files (`carts.json`, `loops.json` and others) that follows its files when they move.
+//! - seeker.rs: the thread that asks the catalogue for the files of a list that are not found, and asks again.
 //!
 //! Everything here reads the disk, and some of it waits for another process: never call it on an audio thread.
 
@@ -15,11 +16,13 @@ mod ask;
 mod identity;
 mod references;
 mod search;
+mod seeker;
 
 pub use ask::{ask, Answer};
 pub use identity::{flac_comments, identity_of, Identity};
-pub use references::{replace_file, Followed, References, ASSETS};
+pub use references::{rename, replace_file, Followed, References, ASSETS};
 pub use search::{find, Search};
+pub use seeker::Seeker;
 
 use std::fmt;
 
