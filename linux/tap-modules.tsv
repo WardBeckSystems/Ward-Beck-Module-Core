@@ -97,6 +97,7 @@ anc	CAPTIONING	anc,scte	aoip,discovery
 captions	CAPTIONING	-	anc,aoip,discovery
 streamdeck	LOGIC	streamdeck	-
 logic	LOGIC	logic	-
+-	LOGIC	onair	-
 touchpanel	LOGIC	touchpanel	logic
 -	LOGIC	remote	-
 discovery	MOIP	discovery	router,aoip
