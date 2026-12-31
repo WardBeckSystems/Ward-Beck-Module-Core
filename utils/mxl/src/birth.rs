@@ -362,6 +362,32 @@ mod tests {
         assert_eq!(*ASKED.lock().unwrap(), ["wbs-read"]);
     }
 
+    /// A look inside `facts_only` at a flow of this process reads silence of the right shape and makes no file, also of a
+    /// closed flow; the first real read makes the ring. Why: the signal lamps of NMOS IS-07 sample every flow
+    /// (WardBeckSystems/WBSps.ca-Site-building-tools#132).
+    #[test]
+    fn a_look_for_the_facts_makes_no_ring() {
+        let base = base("look");
+        let flow = MxlFlow::new_unborn(&base, "dom", "wbs-flow-look", "LOOK", 48000, 2, 4800, 256, "generator");
+        flow.set_clock_locked(false);
+        write_planar(&flow, &[vec![0.5; 100], vec![0.5; 100]]);
+        let header_path = Path::new(flow.flow_folder()).join("ring.header");
+        let look = || facts_only(|| (flow.read_planar(0, 100), flow.header().write_head));
+        assert_eq!(look(), (vec![vec![0.0; 100]; 2], 100));
+        assert!(!flow.is_born() && !header_path.exists(), "a look wants no ring");
+        flow.read_planar(0, 100);
+        assert!(flow.is_born() && header_path.exists(), "a read does");
+        write_planar(&flow, &[vec![0.25; 100], vec![0.25; 100]]);
+        assert_eq!(facts_only(|| flow.read_planar(100, 100)), vec![vec![0.25; 100]; 2], "a look hears a born flow");
+        flow.close();
+        fs::remove_file(&header_path).unwrap();
+        look();
+        assert!(!header_path.exists(), "a look does not open a closed flow again");
+        flow.header();
+        assert!(header_path.exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn an_unborn_flow_deletes_the_last_runs_files() {
         let base = base("stale");

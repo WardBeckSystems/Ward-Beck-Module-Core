@@ -407,10 +407,11 @@ pub fn test_mode() -> bool {
     read(|live_state| live_state.test_mode)
 }
 
-/// Gives true for a flow of a test signal: the reference tones, the Bit Spitters (and the arpeggio), the batch and the Shepard tones.
+/// Gives true for a flow of a test signal: the reference tones, the Bit Spitters (and the arpeggio), the batch, the
+/// Shepard tones and the OT157 oscillator of the M446. A timecode (`wbs-ltc-…`) is programme data, not a test signal.
 /// Why: an AES67 transmitter of such a flow is a test transmitter, held while TEST MODE is off.
 pub fn test_flow(flow_id: &str) -> bool {
-    ["wbs-flow-ref-tone", "wbs-flow-bit-spitter", "wbs-flow-batch-", "wbs-flow-shepard-"].iter().any(|prefix| flow_id.starts_with(prefix))
+    ["wbs-flow-ref-tone", "wbs-flow-bit-spitter", "wbs-flow-batch-", "wbs-flow-shepard-", "wbs-flow-ot157"].iter().any(|prefix| flow_id.starts_with(prefix))
 }
 
 /// A function that the Tap calls with (old, new) gates after a live change. Why: see on_change.
@@ -779,6 +780,18 @@ mod tests {
         assert!(gates.test_signal());
         assert!(!Gates { transmit: false, ..gates }.test_signal(), "listen: no test signal with TEST MODE on");
         assert!(!table(Profile::Lab).test_signal(), "the table never turns TEST MODE on");
+    }
+
+    /// Each test signal of the Tap is held by TEST MODE, and no timecode is: the clock stays on the network with TEST MODE
+    /// off (WardBeckSystems/WBSps.ca-Site-building-tools#132).
+    #[test]
+    fn test_flows_are_the_test_signals_and_no_timecode() {
+        for flow_id in ["wbs-flow-ref-tone-4", "wbs-flow-bit-spitter-16", "wbs-flow-batch-239-255", "wbs-flow-shepard-up", "wbs-flow-shepard-down", "wbs-flow-ot157"] {
+            assert!(test_flow(flow_id), "{flow_id} is a test signal");
+        }
+        for flow_id in ["wbs-ltc-100-utc", "wbs-ltc-24-utc", "wbs-ltc-29df-computer", "wbs-ltc-gen-3", "wbs-ltc-timer-a", "wbs-ltc-cdd-2"] {
+            assert!(!test_flow(flow_id), "{flow_id} is a timecode");
+        }
     }
 
     #[test]

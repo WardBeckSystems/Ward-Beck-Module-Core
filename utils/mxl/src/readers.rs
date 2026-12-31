@@ -8,6 +8,8 @@
 //! keeps its layout.
 //!
 //! A look inside `facts_only` leaves no mark: a monitor that samples every flow must not keep every writer at work.
+//! An audio loop does not touch the file itself: the keeper does it a moment later (keeper.rs).
+//!
 //! A reader outside this crate (another program) leaves none either: `WBS_RINGS_EAGER=1` is for it.
 
 use super::*;
@@ -22,7 +24,7 @@ const MARK_EVERY: Duration = Duration::from_secs(1);
 
 /// The mark of one reader of one flow folder.
 pub struct ReaderMark {
-    path: PathBuf,
+    path: Arc<Path>,
     /// The milliseconds after `started` of the last mark, plus one (0: no mark yet).
     marked: AtomicU64,
 }
@@ -43,11 +45,11 @@ pub(crate) fn touch(path: &Path) {
 impl ReaderMark {
     /// Gives the mark of one reader of the flow in `folder`. It touches no file.
     pub(crate) fn new(folder: &Path) -> ReaderMark {
-        ReaderMark { path: folder.join(READ_STAMP), marked: AtomicU64::new(0) }
+        keeper::start();
+        ReaderMark { path: folder.join(READ_STAMP).into(), marked: AtomicU64::new(0) }
     }
 
-    /// Marks that this reader reads now. It does not allocate, but once a second it opens the mark file: an audio loop
-    /// lets another thread call it (wbs_rackio opener.rs).
+    /// Marks that this reader reads now. It does not allocate, and on an audio thread it opens no file (keeper.rs).
     pub fn mark(&self) {
         if facts_only_now() {
             return;
@@ -57,8 +59,15 @@ impl ReaderMark {
         if marked != 0 && now.saturating_sub(marked) < MARK_EVERY.as_millis() as u64 {
             return;
         }
+        if keeper::serves_this_thread() {
+            // The keeper is busy: the next look marks.
+            if keeper::offer(keeper::Request::Mark(self.path.clone())).is_err() {
+                return;
+            }
+        } else {
+            touch(&self.path);
+        }
         self.marked.store(now, Ordering::Relaxed);
-        touch(&self.path);
     }
 }
 
@@ -110,28 +119,28 @@ mod tests {
         flow.mark_read();
         assert!(!stamp.exists(), "unborn: no folder to mark");
         flow.birth();
-        let read_within = |keep: Duration| fs::metadata(&stamp).and_then(|metadata| metadata.modified()).is_ok_and(|marked| marked.elapsed().map_or(true, |age| age < keep));
-        assert!(read_within(Duration::from_secs(10)), "the want that made it");
-        let short = Duration::from_millis(100);
-        let age = || std::thread::sleep(Duration::from_millis(150));
+        assert!(stamp.exists(), "the want that made it");
+        // An old mark, set back before each look: a slow disk changes nothing then.
+        let old = SystemTime::now() - Duration::from_secs(60);
+        let age = || File::options().write(true).open(&stamp).unwrap().set_modified(old).unwrap();
+        let is_marked = || fs::metadata(&stamp).unwrap().modified().unwrap() > old + Duration::from_secs(30);
         let external = ExternalFlow::native("wbs-flow-read", "READ", "dom", PathBuf::from(flow.flow_folder())).expect("ring.header");
         age();
-        assert!(!read_within(short), "nobody read since");
         facts_only(|| {
             external.write_head();
             external.read_planar(0, 16);
             HeldRing::new(external.clone()).write_head();
             flow.mark_read();
         });
-        assert!(!read_within(short), "a look for the facts leaves no mark");
+        assert!(!is_marked(), "a look for the facts leaves no mark");
         HeldRing::new(external.clone()).write_head();
-        assert!(read_within(short), "a held reader of another process");
+        assert!(is_marked(), "a held reader of another process");
         age();
         external.write_head();
-        assert!(read_within(short), "a reader by path");
+        assert!(is_marked(), "a reader by path");
         age();
         RingMap::open(Path::new(&flow.flow_folder())).expect("ring").head();
-        assert!(read_within(short), "a mapped reader");
+        assert!(is_marked(), "a mapped reader");
         let _ = fs::remove_dir_all(&base);
     }
 }
