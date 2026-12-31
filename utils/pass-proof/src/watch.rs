@@ -73,7 +73,10 @@ unsafe impl GlobalAlloc for Counting {
 
 /// The C functions that open a file. The mode is a variable argument in C; on the 64-bit Linux systems it comes in the
 /// same register as a fixed one.
+// Why the allow: these stand in for the C library's own functions, with the variable mode argument as a fixed one (see
+// above); a newer compiler refuses that by default. An older one does not know the lint.
 #[cfg(target_os = "linux")]
+#[allow(unknown_lints, invalid_runtime_symbol_definitions)]
 mod file_opens {
     use libc::{c_char, c_int, c_uint, AT_FDCWD};
 
