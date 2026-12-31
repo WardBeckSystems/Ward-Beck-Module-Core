@@ -81,8 +81,11 @@ pub fn resolve(argument: Option<&str>, environment: &Environment, configured: Op
 }
 
 /// Gives the data folder of the Tap for this OS (operating system). An installer puts the site in its `site/`.
-/// Why: the last step of the lookup.
+/// A test has its own (`wbs_log::test_folder`). Why: the last step of the lookup.
 pub fn data_folder() -> PathBuf {
+    if let Some(folder) = wbs_log::test_folder() {
+        return folder.join("data");
+    }
     let home = || std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     if cfg!(target_os = "windows") {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(home).join("Ward-Beck").join("Audio Tap")

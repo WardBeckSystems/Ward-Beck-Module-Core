@@ -4,13 +4,15 @@
 //!
 //! Why: a person who was not there reads the log, on an OS that nobody here can test. The log has each client that
 //! connects, each command that fails (with its exit code and stderr), each device or socket that opens or does not
-//! open. The client count is in clients.rs.
+//! open. The client count is in clients.rs. Whether this program is a test, which never writes here, is in test_program.rs.
 //!
 //! Files: Linux ~/.local/state/ward-beck-audio-tap/tap.log, macOS ~/Library/Logs/Ward-Beck Audio Tap/tap.log,
 //! Windows %LOCALAPPDATA%\Ward-Beck\Audio Tap\logs\tap.log. The file rotates to tap.log.1 at 5 MB.
 
 mod clients;
+mod test_program;
 pub use clients::{client_request, client_summary_loop, clients_json};
+pub use test_program::{declare_no_test, has_test_runner, test_folder};
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
@@ -68,53 +70,6 @@ fn sink() -> &'static Mutex<Sink> {
         let written = file.as_ref().and_then(|open_file| open_file.metadata().ok()).map(|metadata| metadata.len()).unwrap_or(0);
         Mutex::new(Sink { file, path, written, tail: VecDeque::new(), sequence: 0, last: HashMap::new() })
     })
-}
-
-/// Says if `executable` is in a folder of Cargo's own: `target/<profile>/deps/<name>-<hash>`, or since the build folder of
-/// 2026 `target/<profile>/build/<crate>/<hash>/out/<name>-<hash>`. Why: both layouts are in use (GitHub has the new
-/// one), and a program that is run or installed has neither the folder nor the hash in its name.
-fn cargo_made_for_itself(executable: &std::path::Path) -> bool {
-    let name = |path: Option<&std::path::Path>| path.and_then(|path| path.file_name()).and_then(|file_name| file_name.to_str()).unwrap_or("").to_string();
-    let folder = name(executable.parent());
-    if folder == "deps" {
-        return true;
-    }
-    let hash = name(executable.ancestors().nth(2));
-    let stem = executable.file_stem().and_then(|file_stem| file_stem.to_str()).unwrap_or("");
-    folder == "out" && name(executable.ancestors().nth(4)) == "build" && hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()) && stem.ends_with(&format!("-{hash}"))
-}
-
-/// Gives the private folder of this process when it is a test of `cargo test` (or a bench), else None: the program is
-/// in a folder where only Cargo puts programs (`cargo_made_for_itself`). The folders of tests that ended are removed.
-///
-/// Why: a test of any crate asks for the default places: the MXL (Media eXchange Layer) rings, tap.json, the log and the settings beside it.
-/// Beside a live Tap those are the Tap's own, and a test replaced three of its flows (Ward-Beck-Audio-Tap#64). Cargo
-/// gives a library no sign that it is built for another crate's test, so the place of the program is the sign.
-pub fn test_folder() -> Option<PathBuf> {
-    static TEST_FOLDER: OnceLock<Option<PathBuf>> = OnceLock::new();
-    TEST_FOLDER.get_or_init(|| {
-        let executable = std::env::current_exe().ok()?;
-        if !cargo_made_for_itself(&executable) {
-            return None;
-        }
-        let all = std::env::temp_dir().join("wbs-tests");
-        let me = std::process::id().to_string();
-        for folder_entry in fs::read_dir(&all).into_iter().flatten().flatten() {
-            let name = folder_entry.file_name();
-            let ended = if cfg!(target_os = "linux") {
-                name.to_str() == Some(&me) || !std::path::Path::new("/proc").join(&name).exists()
-            } else {
-                folder_entry.metadata().and_then(|metadata| metadata.modified()).ok().and_then(|modified| modified.elapsed().ok()).is_some_and(|age| age.as_secs() > 86_400)
-            };
-            if ended {
-                let _ = fs::remove_dir_all(folder_entry.path());
-            }
-        }
-        let folder = all.join(me);
-        let _ = fs::create_dir_all(&folder);
-        Some(folder)
-    })
-    .clone()
 }
 
 /// Gives the path of the log file: WBS_LOG_FILE, else the private folder of a test (`test_folder`), else the folder of this
@@ -345,18 +300,6 @@ pub fn command_failed(arguments: &[&str], code: i32, stderr: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Both folders of Cargo are known, and no place of an installed or a built Tap is one (Tap #64).
-    #[test]
-    fn knows_the_programs_of_cargo() {
-        let is = |path: &str| super::cargo_made_for_itself(std::path::Path::new(path));
-        assert!(is("/w/target/debug/deps/wbs_log-0123456789abcdef"));
-        assert!(is("/w/target/release/build/wbs-a566/ad99c6abf1a3226b/out/wbs_a566-ad99c6abf1a3226b"));
-        assert!(is("/w/target/release/build/wbs-a566/ad99c6abf1a3226b/out/wbs_a566-ad99c6abf1a3226b.exe"));
-        for path in ["/usr/local/bin/ward-beck-audio-tap", "/w/target/release/ward-beck-audio-tap", "/w/target/debug/ward-beck.processes/ward-beck-faders", "/opt/build/tap/1/out/ward-beck-audio-tap"] {
-            assert!(!is(path), "{path}");
-        }
-    }
 
     #[test]
     fn timestamp_is_iso_utc() {
