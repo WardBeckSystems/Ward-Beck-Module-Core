@@ -1,6 +1,6 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The block loop that the audio workers share: real-time priority, the wait while nothing needs the Tap, the rest
-//! between two blocks, and the timers with which a worker opens its inputs again.
+//! The block loop that the audio workers share: real-time priority or the ordinary one, the wait
+//! while nothing needs the Tap, the rest between two blocks, and the timers with which a worker opens its inputs again.
 //!
 //! Why: each module had its own copy of this loop inside one long `worker` function (XTM (Ward-Beck XTM console) issue
 //! 301). A module now gives two steps, [`BlockWorker::rewire`] and [`BlockWorker::mix_block`], and a test drives them
@@ -43,7 +43,23 @@ pub trait BlockWorker {
 /// (Ward-Beck-Audio-Tap#34). A thread that `make` starts takes the same scheduling.
 pub fn run<Worker: BlockWorker>(make: impl FnOnce() -> Worker, stop: Option<&AtomicBool>) {
     let _ = crate::real_time::promote(crate::real_time::PRIORITY);
-    let mut worker = make();
+    pass_until_stopped(make(), stop);
+}
+
+/// Runs the worker that `make` gives, as [`run`] does, but at the priority that this thread has already.
+///
+/// Why: many modules have always run at ordinary priority. They share the loop, and which of them gets real-time
+/// priority stays a decision of its own: to change it, a module calls [`run`] (XTM (Ward-Beck XTM console) issue 301).
+/// The thread is an audio thread all the same, so wbs_mxl leaves its file work to another thread. It says so after
+/// `make`, which may still open files.
+pub fn run_at_ordinary_priority<Worker: BlockWorker>(make: impl FnOnce() -> Worker, stop: Option<&AtomicBool>) {
+    let worker = make();
+    crate::real_time::declare_audio_thread();
+    pass_until_stopped(worker, stop);
+}
+
+/// Does one pass of `worker` after the other, each with the wait that it asks for, until `stop` is set.
+fn pass_until_stopped<Worker: BlockWorker>(mut worker: Worker, stop: Option<&AtomicBool>) {
     while !stop.is_some_and(|flag| flag.load(Ordering::Acquire)) {
         if Worker::SLEEPS_WITH_THE_TAP && crate::demand::wait_awake() {
             worker.resume();
@@ -139,6 +155,59 @@ mod tests {
         let (stop, steps) = (AtomicBool::new(false), std::sync::Mutex::new(Vec::new()));
         run(|| Counting { stop: &stop, steps: &steps, passes: 0 }, Some(&stop));
         assert_eq!(*crate::lock(&steps), ["rewire", "mix"].repeat(3));
+    }
+
+    /// Gives the scheduling policy and the priority of the calling thread. Why: Linux only, as the promotion that
+    /// must not take place.
+    #[cfg(target_os = "linux")]
+    fn scheduling() -> String {
+        let status = std::fs::read_to_string("/proc/thread-self/stat").expect("the status of this thread");
+        // After the name in brackets, field 3 of the line is the first: 18 and 19 are priority and niceness, 40 and 41
+        // the real-time priority and the policy.
+        let fields: Vec<&str> = status.rsplit(')').next().expect("the fields").split_whitespace().collect();
+        [15, 16, 37, 38].map(|field: usize| fields[field]).join(" ")
+    }
+
+    /// Notes for each pass if the thread is an audio thread, and its scheduling.
+    #[cfg(target_os = "linux")]
+    struct Noting<'flag> {
+        stop: &'flag AtomicBool,
+        seen: &'flag std::sync::Mutex<Vec<(bool, String)>>,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl BlockWorker for Noting<'_> {
+        fn rewire(&mut self) {
+            crate::lock(self.seen).push((crate::real_time::is_audio_thread(), scheduling()));
+        }
+
+        fn mix_block(&mut self) -> Duration {
+            self.stop.store(crate::lock(self.seen).len() == 3, Ordering::Release);
+            Duration::ZERO
+        }
+    }
+
+    /// The loop at ordinary priority changes nothing of the scheduling, and the thread is an audio thread from the first
+    /// pass on, not yet while the worker is made.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_loop_at_ordinary_priority_leaves_the_scheduling_as_it_is() {
+        let (stop, seen) = (AtomicBool::new(false), std::sync::Mutex::new(Vec::new()));
+        let before = scheduling();
+        let make = || {
+            assert!(!crate::real_time::is_audio_thread());
+            Noting { stop: &stop, seen: &seen }
+        };
+        run_at_ordinary_priority(make, Some(&stop));
+        assert_eq!(*crate::lock(&seen), vec![(true, before); 3]);
+    }
+
+    /// A stop that is set before the start gives no pass.
+    #[test]
+    fn a_loop_that_is_stopped_already_does_no_pass() {
+        let (stop, steps) = (AtomicBool::new(true), std::sync::Mutex::new(Vec::new()));
+        run_at_ordinary_priority(|| Counting { stop: &stop, steps: &steps, passes: 0 }, Some(&stop));
+        assert!(crate::lock(&steps).is_empty());
     }
 
     #[test]
