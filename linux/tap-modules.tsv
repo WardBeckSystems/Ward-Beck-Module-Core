@@ -122,6 +122,7 @@ engine	ANALYZERS	meterbunch	-
 -	DOCUMENTATION	schematic,reference	-
 daw	SYSTEM	-	-
 meter-sacn	SYSTEM	-	-
+ledger	SYSTEM	-	-
 ptz	VIDEO	vbptz	is04
 ccu	VIDEO	vbccu	-
 vmix	VIDEO	vbvmix	-
