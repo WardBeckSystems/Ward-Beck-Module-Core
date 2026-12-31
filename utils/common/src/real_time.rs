@@ -55,6 +55,25 @@ pub enum Way {
     Already,
 }
 
+thread_local! {
+    /// This thread runs an audio loop (`declare_audio_thread`).
+    static AUDIO_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Says that the calling thread runs an audio loop. `promote` does it for its thread, also when the system refuses
+/// real time.
+///
+/// Why: the libraries that an audio loop calls leave their file work to another thread then (wbs-mxl keeper.rs,
+/// WardBeckSystems/WBSps.ca-Site-building-tools#132). A test of a loop that starts no thread calls it.
+pub fn declare_audio_thread() {
+    AUDIO_THREAD.set(true);
+}
+
+/// Tells if the calling thread runs an audio loop. It takes no lock and allocates nothing.
+pub fn is_audio_thread() -> bool {
+    AUDIO_THREAD.get()
+}
+
 /// The number of threads that dropped back to SCHED_OTHER at the soft limit. Why: a test and the log read it.
 pub fn demotions() -> u64 {
     imp::DEMOTED.load(std::sync::atomic::Ordering::Relaxed)
@@ -64,6 +83,7 @@ pub fn demotions() -> u64 {
 ///
 /// Why: call it as the first line of a 1 millisecond audio thread; the rest of the thread does not change.
 pub fn promote(priority: i32) -> Result<Way, String> {
+    declare_audio_thread();
     let mode = std::env::var("WBS_RT").unwrap_or_default().to_ascii_lowercase();
     if mode == "off" {
         return Err("WBS_RT=off".into());
@@ -243,6 +263,17 @@ mod tests {
                 assert!(reason.starts_with("SCHED_FIFO 30:"), "{reason}");
             }
         }
+    }
+
+    /// A thread that asked for real time is an audio thread, whatever the system answered; the others are not.
+    #[test]
+    fn a_promoted_thread_is_an_audio_thread() {
+        let asked = std::thread::spawn(|| {
+            let before = is_audio_thread();
+            let _ = promote(PRIORITY);
+            (before, is_audio_thread())
+        });
+        assert_eq!((asked.join().unwrap(), is_audio_thread()), ((false, true), false));
     }
 
     /// Held by each test that reads or moves `RLIMIT_RTTIME`. Why: the limit is one per process, and the SIGXCPU test

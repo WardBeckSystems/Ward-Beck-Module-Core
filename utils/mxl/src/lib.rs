@@ -44,6 +44,7 @@ mod header;
 mod helpers;
 mod home;
 mod ids;
+mod keeper;
 mod liveness;
 mod read;
 mod readers;
