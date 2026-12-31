@@ -30,7 +30,7 @@
 //! `~/Library/Application Support/Ward-Beck Audio Tap/`, Windows `%APPDATA%\Ward-Beck Audio Tap\`. `WBS_CONFIG`
 //! names a different file (tests, Docker).
 //!
-//! The live state: `init(args)` one time in main, then `current()`, `gates()`, `set()`. `set()` saves `tap.json` and
+//! The live state: `initialise(arguments)` one time in main, then `current()`, `gates()`, `set()`. `set()` saves `tap.json` and
 //! tells the watchers registered with `on_change`, so that transmitters and announcers stop at once.
 //!
 //! `lab` needs Linux (Tap #11): Docker host network and the MXL (Media eXchange Layer) domain in /dev/shm. On another OS the flag, the
@@ -343,13 +343,13 @@ pub fn test_mode_from_environment(value: Option<&str>) -> Option<bool> {
     }
 }
 
-/// Gives the live state. Without `init`, it loads without arguments. Why: tests and tools can read the gates.
+/// Gives the live state. Without `initialise`, it loads without arguments. Why: tests and tools can read the gates.
 fn live() -> &'static RwLock<Live> {
     static LIVE: OnceLock<RwLock<Live>> = OnceLock::new();
     LIVE.get_or_init(|| RwLock::new(load_live(&[])))
 }
 
-/// Loads the live state from the arguments, the environment and tap.json. Why: `init` and live call it.
+/// Loads the live state from the arguments, the environment and tap.json. Why: `initialise` and live call it.
 fn load_live(arguments: &[String]) -> Live {
     let path = configuration_path();
     let configuration = Configuration::load(&path);
@@ -362,7 +362,7 @@ fn load_live(arguments: &[String]) -> Live {
 
 /// Reads the flag, the environment and `tap.json`, and logs the result (main, before the plugins start).
 /// Why: the plugins read the gates when they start.
-pub fn init(arguments: &[String]) {
+pub fn initialise(arguments: &[String]) {
     let live_state = load_live(arguments);
     if let Some(why) = live_state.refused {
         wbs_log::warn("profile", &format!("{why}: profile {} used", live_state.profile.name()));
@@ -408,10 +408,11 @@ pub fn test_mode() -> bool {
 }
 
 /// Gives true for a flow of a test signal: the reference tones, the Bit Spitters (and the arpeggio), the batch, the
-/// Shepard tones and the OT157 oscillator of the M446. A timecode (`wbs-ltc-…`) is programme data, not a test signal.
+/// Shepard tones, the OT157 oscillator of the M446 and the two eight-channel generators (the channel identification
+/// tones and the level diagonal). A timecode (`wbs-ltc-…`) is programme data, not a test signal.
 /// Why: an AES67 transmitter of such a flow is a test transmitter, held while TEST MODE is off.
 pub fn test_flow(flow_id: &str) -> bool {
-    ["wbs-flow-ref-tone", "wbs-flow-bit-spitter", "wbs-flow-batch-", "wbs-flow-shepard-", "wbs-flow-ot157"].iter().any(|prefix| flow_id.starts_with(prefix))
+    ["wbs-flow-ref-tone", "wbs-flow-bit-spitter", "wbs-flow-batch-", "wbs-flow-shepard-", "wbs-flow-ot157", "wbs-flow-8ch-"].iter().any(|prefix| flow_id.starts_with(prefix))
 }
 
 /// A function that the Tap calls with (old, new) gates after a live change. Why: see on_change.
@@ -787,11 +788,15 @@ mod tests {
     /// off (WardBeckSystems/WBSps.ca-Site-building-tools#132).
     #[test]
     fn test_flows_are_the_test_signals_and_no_timecode() {
-        for flow_id in ["wbs-flow-ref-tone-4", "wbs-flow-bit-spitter-16", "wbs-flow-batch-239-255", "wbs-flow-shepard-up", "wbs-flow-shepard-down", "wbs-flow-ot157"] {
+        let test_signals = ["wbs-flow-ref-tone-4", "wbs-flow-bit-spitter-16", "wbs-flow-batch-239-255", "wbs-flow-shepard-up", "wbs-flow-shepard-down", "wbs-flow-ot157", "wbs-flow-8ch-id", "wbs-flow-8ch-diagonal"];
+        for flow_id in test_signals {
             assert!(test_flow(flow_id), "{flow_id} is a test signal");
         }
         for flow_id in ["wbs-ltc-100-utc", "wbs-ltc-24-utc", "wbs-ltc-29df-computer", "wbs-ltc-gen-3", "wbs-ltc-timer-a", "wbs-ltc-cdd-2"] {
             assert!(!test_flow(flow_id), "{flow_id} is a timecode");
+        }
+        for flow_id in ["wbs-flow-master-stereo", "wbs-rack-m466-2", "wbs-pod-pod16-2", "wbs-flow-8-channel-mix"] {
+            assert!(!test_flow(flow_id), "{flow_id} is programme sound");
         }
     }
 
