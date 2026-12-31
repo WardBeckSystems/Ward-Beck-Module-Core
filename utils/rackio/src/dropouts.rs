@@ -28,6 +28,8 @@
 //! cause no dropout, and that needs counts. Why a separate file: counting is one job, apart from the reader.
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::thread::Thread;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -129,8 +131,8 @@ pub fn counter(name: &'static str) -> &'static Counts {
 
 /// Gives the thread that writes the log lines, started at the first call. None: the system gave no thread, and the lines
 /// are then not written (the counts stay).
-fn log_thread() -> Option<&'static std::thread::Thread> {
-    static THREAD: std::sync::OnceLock<Option<std::thread::Thread>> = std::sync::OnceLock::new();
+fn log_thread() -> Option<&'static Thread> {
+    static THREAD: OnceLock<Option<Thread>> = OnceLock::new();
     THREAD.get_or_init(|| std::thread::Builder::new().name("dropout-log".into()).spawn(write_lines).ok().map(|handle| handle.thread().clone())).as_ref()
 }
 
