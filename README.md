@@ -20,6 +20,7 @@ git tag, so a clone of the module repository alone builds and passes its tests.
 | `utils/tally/` | `wbs-tally` | tallies |
 | `utils/samples/` | `wbs-samples` | sample files, fetched when asked |
 | `utils/wave/` | `wbs-wave` | WAVE files that symphonia cannot read: RF64, BW64 and more than 26 channels |
+| `utils/asset-address/` | `wbs-asset-address` | The address of an asset that does not depend on its place (`urn:uuid:…`), and the saved lists that follow their files by it |
 | `utils/golden/` | `wbs-golden` | golden-file tests (dev-dependency) |
 | `utils/pass-proof/` | `wbs-pass-proof` | proof that a warm audio pass allocates nothing and opens no file, and recorded output blocks (dev-dependency) |
 | `linux/*.tsv` | | tables that `wbs-common` builds in: ports, modules, module costs |

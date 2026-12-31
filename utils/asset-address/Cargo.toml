@@ -1,0 +1,13 @@
+[package]
+name = "wbs-asset-address"
+description = "The address of an asset, which does not depend on its place: urn:uuid:…; which file has it, and the saved lists that name assets by it"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+# the checksum of a file, compared with the record that its import left beside it
+sha2 = "0.10"
+wbs-plugin.workspace = true
