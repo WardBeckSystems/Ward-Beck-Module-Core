@@ -2,6 +2,7 @@
 //! The tests of opener.rs and held_reader.rs. The test does the looks of the thread itself, so that it sets the pace.
 
 use super::*;
+use crate::MAXIMUM_BLOCK;
 use std::sync::MutexGuard;
 use wbs_mxl::{write_planar, ExternalFlow, HeldRing};
 use wbs_pass_proof::{watch, Counting, Found};
@@ -78,6 +79,63 @@ fn a_wanted_flow_is_opened_by_the_look_and_read_by_the_loop() {
     assert_eq!(reader.available(), Some(0));
     assert_eq!(clerk.calls, vec![vec![(0, true)]]);
     wbs_mxl::unregister_flow("opener-first");
+}
+
+/// A recorder loses nothing that came after the opening, and nothing moves when a pass went by without the reader.
+#[test]
+fn a_reader_starts_where_it_was_opened() {
+    let _alone = alone();
+    let source = registered("opener-kept", 1);
+    for passes_gone_by in 0..3 {
+        let (mut opener, mut clerk) = (Opener::new(1), ());
+        let desk = opener.desk();
+        opener.want(0, "opener-kept", Instant::now());
+        assert!(met(&mut opener).is_none());
+        desk.look(Instant::now(), &mut clerk);
+        for pass in 0..=passes_gone_by {
+            write_planar(&source, &[vec![0.1 * f64::from(pass + 1); 240]]);
+            if pass < passes_gone_by {
+                let held = desk.clone();
+                let _mail = lock(&held.mail); // the thread holds the mailbox: the loop goes on without it
+                assert!(met(&mut opener).is_none());
+            }
+        }
+        let mut reader = met(&mut opener).expect("opened");
+        reader.start_where_opened(240);
+        assert_eq!(reader.available(), Some(240), "{passes_gone_by} passes went by");
+        assert_eq!(reader.read(240, 240)[0][0], (0.1 * f64::from(passes_gone_by + 1)) as f32);
+        write_planar(&source, &[vec![0.5; 9600]]);
+        assert_eq!(reader.available_up_to(96_000), Some(9600), "more than one block");
+        assert_eq!(reader.available(), Some(MAXIMUM_BLOCK), "and the newest block only");
+    }
+    wbs_mxl::unregister_flow("opener-kept");
+}
+
+/// The last frames of a flow that is made again are read from the old reader, and the new flow comes in its place.
+#[test]
+fn the_rest_of_a_flow_that_was_let_go_is_read() {
+    let _alone = alone();
+    let source = registered("opener-rest", 1);
+    let (mut opener, mut clerk, now) = (Opener::new(1), (), Instant::now());
+    let desk = opener.desk();
+    opener.want(0, "opener-rest", now);
+    assert!(met(&mut opener).is_none());
+    desk.look(now, &mut clerk);
+    let mut old = None;
+    opener.meet(|_, reader| old.replace(reader));
+    let mut old = old.expect("opened");
+    assert_eq!(old.rest(), 0, "a flow that runs has no rest");
+    write_planar(&source, &[vec![0.5; 300]]);
+    source.close();
+    let source = registered("opener-rest", 1);
+    assert_eq!((old.available(), old.rest()), (None, 300));
+    opener.want_again(0, now);
+    assert!(met(&mut opener).is_none());
+    desk.look(now, &mut clerk);
+    let new = met(&mut opener).expect("the new flow");
+    assert!(matches!(new.reader(), Reader::Own(flow) if Arc::ptr_eq(flow, &source)));
+    assert_eq!((old.read(300, 300)[0][299], old.rest()), (0.5, 0));
+    wbs_mxl::unregister_flow("opener-rest");
 }
 
 #[test]
