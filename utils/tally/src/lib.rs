@@ -11,11 +11,13 @@
 //! Files:
 //! - lib.rs (this file): the store, set(), the subscribers and the pages of changes.
 //! - tally.rs: one tally and its IS-07 messages, ids and times.
+//! - holds.rs: the holds of the TEST keys (who tests which tally, until when).
 //!
 //! Users: NMOS-IS-07.WBSps.ca (writes, serves), SNMP.WBSps.ca (reads all()), NDI.WBSps.ca (NDI (Network Device
 //! Interface): writes its tallies) and
 //! COMS.WBSps.ca (reads value()).
 
+pub mod holds;
 mod tally;
 pub use tally::*;
 
@@ -56,6 +58,10 @@ pub struct State {
     pub by_source: std::collections::HashMap<String, String>,
     /// path → (event type, /type) for the registry's parameters.
     pub types: std::collections::HashMap<String, Arc<(String, Value)>>,
+    /// The on/off tallies under TEST now (XTM issue WardBeckSystems/XTM.WBSps.ca#449). Never saved: a restart ends each test.
+    pub tests: holds::Holds,
+    /// path → the time when its test started (UTC seconds). Why: the test's state message has that origin time.
+    pub tested_at: std::collections::HashMap<String, f64>,
 }
 
 /// The store of another process, as a process of a split Tap sees it (Ward-Beck-Audio-Tap docs/PROCESSES.md): the
@@ -208,7 +214,8 @@ pub fn set(path: &str, label: &str, group: &str, value: Value, from: &'static st
     if changed_value {
         // Make the message only when somebody listens. The ids and the JSON of each change took most of the time of a
         // large POST.
-        if !store.output_senders.is_empty() {
+        // A tally under TEST keeps its real change here, but the change does not go out: the far end still sees the test.
+        if !store.output_senders.is_empty() && !store.tests.active(path) {
             let message: Out = (tally.ids().0, Arc::new(tally.state().to_string()));
             store.output_senders.retain(|out| out.send(message.clone()).is_ok());
         }
@@ -217,6 +224,82 @@ pub fn set(path: &str, label: &str, group: &str, value: Value, from: &'static st
     }
     store.tallies.insert(path.into(), tally);
     true
+}
+
+/// Gives the tally as it goes out: under TEST it is `true` since the test started, else the tally itself.
+///
+/// Why: the WebSocket, MQTT and the Events API send this. GET /api/is07, LOGIC and SNMP read the real value.
+pub fn outgoing(tally: &Tally) -> Tally {
+    let store = state().lock().unwrap();
+    outgoing_in(&store, tally)
+}
+
+fn outgoing_in(store: &State, tally: &Tally) -> Tally {
+    if !store.tests.active(&tally.path) {
+        return tally.clone();
+    }
+    Tally { value: Value::Bool(true), at: store.tested_at.get(&tally.path).copied().unwrap_or(tally.at), ..tally.clone() }
+}
+
+/// Sends one tally to each subscriber, as it goes out now. Why: the start and the end of a test are not changes of the store.
+fn send_outgoing(store: &mut State, tally: &Tally) {
+    if store.output_senders.is_empty() {
+        return;
+    }
+    let shown = outgoing_in(store, tally);
+    let message: Out = (shown.ids().0, Arc::new(shown.state().to_string()));
+    store.output_senders.retain(|out| out.send(message.clone()).is_ok());
+}
+
+/// Holds or releases the TEST of the on/off tally at `path` for `holder` ("" for LOGIC and the control protocols).
+/// Gives true when the tally was already on, so that the key can say ALREADY ON.
+///
+/// Why: POST /api/is07 {test} calls it. Only an on/off tally can be tested, and only in the process of the store. The
+/// real value stays in the store; a test never darkens a tally.
+pub fn hold_test(path: &str, holder: &str, on: bool) -> Result<bool, String> {
+    if REMOTE.get().is_some() {
+        return Err("the tallies are in another process".into());
+    }
+    let (now, now_seconds) = (std::time::Instant::now(), wbs_common::now_seconds());
+    let mut store = state().lock().unwrap();
+    let Some(tally) = store.tallies.get(path).cloned() else { return Err(format!("no tally {path}")) };
+    let Value::Bool(already_on) = tally.value else { return Err("only an on/off tally can be tested".into()) };
+    if !on {
+        store.tests.release(path, holder, now);
+        return Ok(already_on);
+    }
+    let started = !store.tests.active(path);
+    if !store.tests.hold(path, holder, now, holds::lasts_for(holder)) {
+        return Err("too many tests at one time".into());
+    }
+    if started {
+        store.tested_at.insert(path.to_string(), now_seconds);
+        if !already_on {
+            send_outgoing(&mut store, &tally);
+        }
+    }
+    Ok(already_on)
+}
+
+/// Ends the tests whose holds have passed: the value of this moment goes out with a new time. Gives the paths that ended.
+///
+/// Why: the IS-07 plugin calls it some times a second, so a test ends by itself when the hand or the page is gone.
+pub fn settle_tests() -> Vec<String> {
+    let mut store = state().lock().unwrap();
+    let ended = store.tests.settle(std::time::Instant::now());
+    for path in &ended {
+        store.tested_at.remove(path);
+        if let Some(tally) = store.tallies.get(path).cloned() {
+            let fresh = Tally { at: wbs_common::now_seconds(), ..tally };
+            send_outgoing(&mut store, &fresh);
+        }
+    }
+    ended
+}
+
+/// Gives the paths under TEST now. Why: GET /api/is07 lists them as `tests`.
+pub fn tests() -> Vec<String> {
+    state().lock().unwrap().tests.held()
 }
 
 /// Gives `path` its own event type and /type (before its first set). Why: IS-07's params.rs types the registry's parameters.
@@ -336,6 +419,42 @@ mod tests {
         let tally = &store.tallies["t/long"];
         assert_eq!((tally.label.len(), tally.group.len(), tally.value.as_str().unwrap().len()), (LONGEST_LABEL, LONGEST_LABEL, LONGEST_TEXT));
         assert_eq!(shortened("aé", 2), "a");
+    }
+
+    /// A subscriber gets true at the start of a test, no change during it, then the value of the moment of release.
+    /// `value()` stays real all the time (XTM issue 449).
+    #[test]
+    fn a_test_goes_out_and_the_real_value_returns() {
+        set("hold/lamp", "L", "T", json!(false), "xtm");
+        set("hold/level", "L", "T", json!(3), "xtm");
+        let heard = listen();
+        let mine = |heard: &std::sync::mpsc::Receiver<Out>| -> Vec<Value> {
+            let source = ids_of("hold/lamp").0;
+            heard.try_iter().filter(|(source_id, _)| *source_id == source).map(|(_, message)| serde_json::from_str::<Value>(&message).unwrap()["payload"]["value"].clone()).collect()
+        };
+        assert!(hold_test("hold/level", "window-1", true).is_err(), "only on/off");
+        assert!(hold_test("hold/none", "window-1", true).is_err());
+        assert_eq!(hold_test("hold/lamp", "window-1", true), Ok(false));
+        assert_eq!(mine(&heard), vec![json!(true)]);
+        assert_eq!(value("hold/lamp"), Some(json!(false)), "LOGIC and SNMP read the real value");
+        assert_eq!(tests(), vec!["hold/lamp".to_string()]);
+        let real = state().lock().unwrap().tallies["hold/lamp"].clone();
+        assert_eq!(outgoing(&real).value, json!(true));
+        // the real state changes two times meanwhile: kept, not sent
+        assert!(set("hold/lamp", "L", "T", json!(true), "xtm"));
+        assert!(set("hold/lamp", "L", "T", json!(false), "xtm"));
+        assert!(mine(&heard).is_empty());
+        hold_test("hold/lamp", "window-1", false).unwrap();
+        assert!(settle_tests().is_empty(), "a short press shows for half a second");
+        std::thread::sleep(holds::SHOWN_AT_LEAST + std::time::Duration::from_millis(30));
+        assert_eq!(settle_tests(), vec!["hold/lamp".to_string()]);
+        assert_eq!(mine(&heard), vec![json!(false)]);
+        let real = state().lock().unwrap().tallies["hold/lamp"].clone();
+        assert_eq!(outgoing(&real).value, json!(false));
+        // a tally that is on says so, and nothing goes out at the start
+        set("hold/lit", "L", "T", json!(true), "xtm");
+        assert_eq!(hold_test("hold/lit", "", true), Ok(true));
+        hold_test("hold/lit", "", false).unwrap();
     }
 
     #[test]
