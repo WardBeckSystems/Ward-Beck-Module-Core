@@ -17,20 +17,22 @@
 //! - its kind (boolean / number with range, unit and step / enum / text / action),
 //! - where to read it (a GET path and a JSON (JavaScript Object Notation) pointer into its answer),
 //! - how to set it (a POST path and a body template, `$v` is the value as JSON),
-//! - `on_air` (it can take signal off air: LOGIC needs ARM to drive it).
+//! - `on_air` (it can take signal off air: LOGIC needs ARM to drive it),
+//! - `without_undo` (a listen key or a clear key: its changes are not in the change log).
 //!
 //! The registry reads the values itself (no page is necessary). It reads each GET path one time for each tick
 //! (250 milliseconds while someone looks, else 2 seconds). It reads at once after a POST to a path that sets a parameter.
 //!
 //!   GET  /api/params[?since=rev][&module=name]  {rev, since, count, modules, "params": [{path, label, module, kind,
-//!                                               "min"?, "max"?, unit?, step?, options?, get?, set?, on_air, value,
-//!                                               rev}]}
+//!                                               "min"?, "max"?, unit?, step?, options?, get?, set?, on_air,
+//!                                               momentary?, without_undo?, value, rev}]}
 //!                                               (?since: only the parameters whose value changed after rev)
 //!   POST /api/params  {path, value}             Sets the value through its POST (a number is clamped, an enum is
 //!                                               checked). {path} alone starts an action.
 //!
 //! Each value that a read changes goes into the change log (rewindle.rs), with the client of the POST before the read
-//! (else "tap"). The first read of a value and a parameter that cannot be set are not logged: they cannot be undone.
+//! (else "tap"). The first read of a value, a parameter that cannot be set and a parameter marked `without_undo` are not
+//! logged: they cannot be undone.
 
 #[path = "module_controls.rs"]
 pub mod module_controls;
@@ -93,12 +95,14 @@ pub struct Parameter {
     pub on_air: bool,
     /// a hold-to-talk key: on only while somebody holds it
     pub momentary: bool,
+    /// a listen key or a clear key: its changes are not in the change log, so no undo presses it again
+    pub without_undo: bool,
 }
 
 impl Parameter {
     /// Makes a parameter with no read, no write and not on air. Why: the public makers below call it.
     fn new(module: &'static str, path: impl Into<String>, label: impl Into<String>, kind: Kind) -> Parameter {
-        Parameter { path: path.into(), label: label.into(), module, kind, get: None, set: None, on_air: false, momentary: false }
+        Parameter { path: path.into(), label: label.into(), module, kind, get: None, set: None, on_air: false, momentary: false, without_undo: false }
     }
     /// Makes a boolean parameter. Why: an on/off key.
     pub fn boolean(module: &'static str, path: impl Into<String>, label: impl Into<String>) -> Parameter {
@@ -139,6 +143,12 @@ impl Parameter {
     /// releases the key when the connection that holds it closes, so no microphone stays open.
     pub fn momentary(mut self) -> Parameter {
         self.momentary = true;
+        self
+    }
+    /// Keeps the changes of the parameter out of the change log (rewindle.rs). Why: a listen key (SOLO, PFL, AFL) is of
+    /// the moment, as a snapshot does not store it: an undo must never press it again.
+    pub fn without_undo(mut self) -> Parameter {
+        self.without_undo = true;
         self
     }
 
@@ -222,6 +232,10 @@ impl Parameter {
         // Only the hold-to-talk keys carry it: the description of each other parameter stays as it was.
         if self.momentary {
             description.insert("momentary".into(), json!(true));
+        }
+        // The same for a parameter whose changes are not in the change log.
+        if self.without_undo {
+            description.insert("without_undo".into(), json!(true));
         }
         description.insert("value".into(), value.clone());
         description.insert("rev".into(), json!(rev));
@@ -354,6 +368,7 @@ impl Parameter {
             set: pair("set", "body"),
             on_air: json.get("on_air").and_then(Value::as_bool).unwrap_or(false),
             momentary: json.get("momentary").and_then(Value::as_bool).unwrap_or(false),
+            without_undo: json.get("without_undo").and_then(Value::as_bool).unwrap_or(false),
         })
     }
 }
@@ -514,9 +529,10 @@ fn apply(get: &str, answer: &Value, who: &Who) -> usize {
             let old = std::mem::replace(&mut registry.values[parameter_index], value.clone());
             registry.revisions[parameter_index] = rev;
             changed += 1;
-            // The first read (Null before) and a parameter that cannot be set are not changes that one can undo.
+            // The first read (Null before), a parameter that cannot be set and one marked `without_undo` are not
+            // changes that one can undo.
             let parameter = &registry.parameters[parameter_index];
-            if !old.is_null() && !value.is_null() && parameter.set.is_some() && parameter.kind != Kind::Action {
+            if !old.is_null() && !value.is_null() && parameter.set.is_some() && parameter.kind != Kind::Action && !parameter.without_undo {
                 changes.push(Change { rev, path: parameter.path.clone(), label: parameter.label.clone(), old, new: value, at: now, who: who.clone(), undone: false });
             }
         }
@@ -807,6 +823,27 @@ mod tests {
         apply("/api/rw", &json!({"level": -3.0, "meter": -18.0}), &Who::named("tap"));
         registry().poked.remove("/api/rw");
         assert_eq!(of("rw/1/level").last().unwrap().who.name, "xtm:p");
+    }
+
+    #[test]
+    fn a_parameter_without_undo_is_not_in_the_log_and_keeps_its_mark() {
+        declare(vec![
+            Parameter::boolean("wu", "wu/1/pfl", "WU 1 · PFL").read("/api/wu", "/pfl").write("/api/wu", r#"{"pfl": $v}"#).without_undo(),
+            Parameter::boolean("wu", "wu/1/on", "WU 1 · ON").read("/api/wu", "/on").write("/api/wu", r#"{"on": $v}"#),
+        ]);
+        let of = |path: &str| rewindle::log().changes.iter().filter(|change| change.path == path).count();
+        apply("/api/wu", &json!({"pfl": false, "on": false}), &Who::named("tap"));
+        apply("/api/wu", &json!({"pfl": true, "on": true}), &Who::named("xtm:a"));
+        assert_eq!((of("wu/1/pfl"), of("wu/1/on")), (0, 1), "the listen key is not logged, the other key is");
+        // The value and its revision still follow: only the log leaves it out.
+        assert_eq!(value("wu/1/pfl"), json!(true));
+        // The mark goes over to another process and back; a parameter without it has no such key.
+        let entry = find("wu/1/pfl").unwrap();
+        let described = entry.param.json(&entry.value, entry.rev);
+        assert_eq!(described["without_undo"], json!(true));
+        assert!(Parameter::from_json(&described).unwrap().without_undo);
+        let plain = find("wu/1/on").unwrap();
+        assert!(plain.param.json(&plain.value, plain.rev).get("without_undo").is_none());
     }
 
     #[test]
