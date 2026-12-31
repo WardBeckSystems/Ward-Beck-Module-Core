@@ -35,6 +35,8 @@ pub struct MxlFlow {
     pub write_head: AtomicUsize,
     pub(crate) write_sequence: AtomicU64,
     pub(crate) write_lock: Mutex<()>,
+    /// The flow was taken off the list of registered flows, or another flow took its id (home.rs).
+    pub(crate) unregistered: AtomicBool,
     /// The mark of the readers of this process (readers.rs).
     pub(crate) reader_mark: readers::ReaderMark,
     /// The clock lock of the write head and the dropout counters (clock.rs).
@@ -86,6 +88,15 @@ impl MxlFlow {
             self.channel_count as u32,
             self.buffer_length as u32,
         )
+    }
+
+    /// Tells if the writer let this flow go: it closed it, took it off the list, or made it again under the same id.
+    /// It takes no lock and allocates nothing.
+    ///
+    /// Why: a reader must not read such a flow: the read makes its files again, at the old size, under the new writer. An
+    /// audio loop asks this before each read (WardBeckSystems/WBSps.ca-Site-building-tools#64).
+    pub fn is_let_go(&self) -> bool {
+        self.unregistered.load(Ordering::Acquire) || self.files.closed.load(Ordering::Acquire)
     }
 
     /// Gives the write head (ring position). Why: readers read up to it.

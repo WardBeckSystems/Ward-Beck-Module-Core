@@ -16,6 +16,14 @@ pub use wbs_common::real_time;
 /// The clock of a mixing module. Why: an input in a loop must not stop the mixer.
 /// The loop that the audio workers share (XTM (Ward-Beck XTM console) issue 301).
 pub mod block_loop;
+/// The buffers that an audio loop keeps.
+mod buffers;
+pub use buffers::Buffers;
+/// An opened input, as an audio loop holds it.
+mod held_reader;
+pub use held_reader::HeldReader;
+/// The thread that opens and closes the inputs of an audio loop.
+pub mod opener;
 pub mod lead;
 pub mod manifest;
 pub mod dropouts;
@@ -183,9 +191,15 @@ pub fn peaks(channels: &[Vec<f32>], held: &mut Vec<f32>) {
 pub fn peaks_at_rate(channels: &[Vec<f32>], held: &mut Vec<f32>, sample_rate: u32) {
     held.resize(channels.len(), 0.0);
     for (held_peak, channel) in held.iter_mut().zip(channels) {
-        let peak = channel.iter().fold(0.0f32, |largest, sample| largest.max(sample.abs()));
-        *held_peak = peak.max(*held_peak * wbs_mxl::peak_fall(channel.len(), sample_rate) as f32);
+        hold_peak(held_peak, channel.iter().copied(), channel.len(), sample_rate);
     }
+}
+
+/// Sets the held peak of one channel like `peaks`, from the `frame_count` samples of its block. Why: a loop that meters
+/// after a gain needs no buffer for the samples after it.
+pub fn hold_peak(held_peak: &mut f32, samples: impl Iterator<Item = f32>, frame_count: usize, sample_rate: u32) {
+    let peak = samples.fold(0.0f32, |largest, sample| largest.max(sample.abs()));
+    *held_peak = peak.max(*held_peak * wbs_mxl::peak_fall(frame_count, sample_rate) as f32);
 }
 
 /// Sets the held peaks like `peaks`, from f64 blocks. Why: a loop that mixes in f64 need not copy its block to f32.

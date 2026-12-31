@@ -42,7 +42,9 @@ pub struct HeldRing {
     flow: ExternalFlow,
     native_paths: (PathBuf, PathBuf),
     continuous_paths: (PathBuf, PathBuf),
-    reader_mark: readers::ReaderMark,
+    reader_mark: Arc<readers::ReaderMark>,
+    /// False: this reader opens no file after `new`, and gives no head once its files are gone (`without_opening`).
+    opens: bool,
     /// The reader's own (no other reader takes it): a lock only because a plan of readers is shared between threads.
     state: Mutex<State>,
 }
@@ -73,10 +75,26 @@ impl HeldRing {
     pub fn new(flow: ExternalFlow) -> HeldRing {
         let pair = |first: &str, second: &str| (flow.folder.join(first), flow.folder.join(second));
         let (native_paths, continuous_paths) = (pair("ring.header", "ring.data"), pair("data", "channels"));
-        let reader_mark = readers::ReaderMark::new(&flow.folder);
-        let held_ring = HeldRing { flow, native_paths, continuous_paths, reader_mark, state: Mutex::default() };
+        let reader_mark = Arc::new(readers::ReaderMark::new(&flow.folder));
+        let held_ring = HeldRing { flow, native_paths, continuous_paths, reader_mark, opens: true, state: Mutex::default() };
         held_ring.hold(&mut held_ring.state());
         held_ring
+    }
+
+    /// Makes the reader open no file from now on: a ring that its writer makes again, or that goes, then gives no head,
+    /// and its user lets this reader go. None when the ring is not held now (unborn, or shorter than it says).
+    ///
+    /// Why: an audio loop gets its readers from another thread, which opens the ring again
+    /// (WardBeckSystems/WBSps.ca-Site-building-tools#64).
+    pub fn without_opening(mut self) -> Option<HeldRing> {
+        self.opens = false;
+        let is_held = self.state().held.is_some();
+        is_held.then_some(self)
+    }
+
+    /// Gives the reader mark, for the thread that marks in place of the reader (`facts_only` keeps the reader from it).
+    pub fn reader_mark(&self) -> Arc<readers::ReaderMark> {
+        self.reader_mark.clone()
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -85,7 +103,7 @@ impl HeldRing {
 
     /// Opens the ring's files, unless they are open or were tried a moment ago.
     fn hold(&self, state: &mut State) {
-        if state.held.is_some() || state.tried.is_some_and(|tried| tried.elapsed() < TRY_AGAIN) {
+        if state.held.is_some() || !self.opens || state.tried.is_some_and(|tried| tried.elapsed() < TRY_AGAIN) {
             return;
         }
         state.tried = Some(Instant::now());
@@ -125,7 +143,7 @@ impl HeldRing {
     pub fn write_head(&self) -> Option<usize> {
         let state = &mut *self.state();
         self.hold(state);
-        let Some(held) = &state.held else { return self.flow.write_head() };
+        let Some(held) = &state.held else { return if self.opens { self.flow.write_head() } else { None } };
         if matches!(held, Held::Native(_)) {
             // Also while the head stands still: a writer that stopped for want of readers starts again.
             self.reader_mark.mark();
@@ -134,6 +152,10 @@ impl HeldRing {
         if (head.is_none() || head == state.head) && state.looked.is_none_or(|looked| looked.elapsed() >= LOOK_AGAIN) {
             state.looked = Some(Instant::now());
             if !self.current(held) {
+                if !self.opens {
+                    // The files stay open: the thread that takes this reader back closes them.
+                    return None;
+                }
                 // made again, or removed: open what is at the paths now
                 state.held = None;
                 state.tried = None;
@@ -231,6 +253,29 @@ mod tests {
         std::thread::sleep(LOOK_AGAIN * 2);
         assert_eq!(held.write_head(), None, "another shape: the reader opens the flow again");
         drop(again);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// A reader that opens no file gives no head once its writer made the ring again, also with the same shape.
+    #[test]
+    fn a_ring_without_opening_is_let_go_when_it_is_made_again() {
+        let base = base("without");
+        let flow = writer(&base, 1);
+        let external = ExternalFlow::native("wbs-held", "HELD", "dom", PathBuf::from(flow.flow_folder())).expect("ring.header");
+        let held = HeldRing::new(external.clone()).without_opening().expect("a born ring");
+        write_planar(&flow, &[vec![0.5; 100]]);
+        assert_eq!(held.write_head(), Some(100));
+        let folder = flow.flow_folder().to_string();
+        drop(flow);
+        fs::remove_dir_all(&folder).unwrap();
+        assert!(HeldRing::new(external.clone()).without_opening().is_none(), "no ring to hold");
+        let again = writer(&base, 1);
+        write_planar(&again, &[vec![0.25; 300]]);
+        std::thread::sleep(LOOK_AGAIN * 2);
+        held.write_head(); // the head stands still: the files are looked at
+        std::thread::sleep(LOOK_AGAIN * 2);
+        assert_eq!(held.write_head(), None);
+        assert_eq!(HeldRing::new(external).write_head(), Some(300));
         let _ = fs::remove_dir_all(&base);
     }
 

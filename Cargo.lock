@@ -1263,6 +1263,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-pass-proof"
+version = "26.12.22"
+dependencies = [
+ "libc",
+ "serde_json",
+ "wbs-mxl",
+]
+
+[[package]]
 name = "wbs-plugin"
 version = "26.12.22"
 dependencies = [
@@ -1284,6 +1293,7 @@ dependencies = [
  "wbs-common",
  "wbs-log",
  "wbs-mxl",
+ "wbs-pass-proof",
 ]
 
 [[package]]

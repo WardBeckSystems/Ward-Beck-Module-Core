@@ -37,6 +37,8 @@ wbs-tally = { path = "utils/tally" }
 wbs-plugin-build = { path = "utils/plugin-build" }
 # the golden-file tests of the engines (dev-dependency only)
 wbs-golden = { path = "utils/golden" }
+# the proof of an audio pass: allocations, file opens, recorded blocks (dev-dependency only)
+wbs-pass-proof = { path = "utils/pass-proof" }
 # the contract
 wbs-plugin = { path = "plugin" }
 # the MXL (Media eXchange Layer) reader and writer

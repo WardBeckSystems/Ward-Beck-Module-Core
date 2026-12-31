@@ -151,28 +151,43 @@ pub fn provide(name: &'static str, check: Check) {
     lock().checks.push((name, check, false));
 }
 
-/// Gives the name of the hold that keeps the Tap awake now, if any. Why: awake() and its log line use it.
-fn held() -> Option<String> {
-    let (named, checks, asked) = {
-        let holds = lock();
-        (holds.named.keys().next().cloned(), holds.checks.clone(), holds.asked)
-    };
-    if named.is_some() {
-        return named;
-    }
+/// Tells if a hold keeps the Tap awake now, and asks the checks when they are due. It allocates nothing.
+///
+/// Why: each ring write and each read of an audio loop asks this once the last want is old: a Tap that only a
+/// transmitter keeps awake asked the allocator several times for each (WardBeckSystems/WBSps.ca-Site-building-tools#64).
+fn is_held() -> bool {
     let now = now_milliseconds();
-    if asked == 0 || now.saturating_sub(asked) >= 500 {
-        let answers: Vec<Option<bool>> = checks.iter().map(|(_, check, _)| check()).collect();
-        let mut holds = lock();
-        holds.asked = now;
-        for ((_, _, on), answer) in holds.checks.iter_mut().zip(answers) {
-            if let Some(answer) = answer {
-                *on = answer;
-            }
+    {
+        let holds = lock();
+        if !holds.named.is_empty() {
+            return true;
         }
-        return holds.checks.iter().find(|entry| entry.2).map(|entry| entry.0.to_string());
+        if holds.asked != 0 && now.saturating_sub(holds.asked) < 500 {
+            return holds.checks.iter().any(|entry| entry.2);
+        }
     }
-    checks.iter().find(|entry| entry.2).map(|entry| entry.0.to_string())
+    let mut check_index = 0;
+    loop {
+        let Some(check) = lock().checks.get(check_index).map(|entry| entry.1) else { break };
+        // No lock here: a check looks at the state of its application.
+        if let Some(answer) = check() {
+            lock().checks[check_index].2 = answer;
+        }
+        check_index += 1;
+    }
+    let mut holds = lock();
+    // Only now: a thread that comes meanwhile asks for itself. An old answer could put it to sleep for a moment.
+    holds.asked = now;
+    holds.checks.iter().any(|entry| entry.2)
+}
+
+/// Gives the name of the hold that keeps the Tap awake now, if any. Why: the log line of `awake` and `held_by` use it.
+fn held() -> Option<String> {
+    if !is_held() {
+        return None;
+    }
+    let holds = lock();
+    holds.named.keys().next().cloned().or_else(|| holds.checks.iter().find(|entry| entry.2).map(|entry| entry.0.to_string()))
 }
 
 /// Gives the name of the hold that keeps this process awake now (a LOGIC program, a transmitter that is on), if any.
@@ -195,10 +210,9 @@ pub fn awake() -> bool {
     if last != 0 && now_milliseconds().saturating_sub(last) < idle * 1000 {
         return true;
     }
-    let by = held();
-    let on = by.is_some();
+    let on = is_held();
     if ASLEEP.swap(!on, Ordering::AcqRel) == on {
-        match by {
+        match held() {
             Some(holder) => wbs_log::information("demand", &format!("awake: held by {holder}")),
             None => wbs_log::information("demand", &format!("asleep: nothing wanted for {idle} s")),
         }

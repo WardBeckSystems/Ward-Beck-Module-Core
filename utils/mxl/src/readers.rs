@@ -21,7 +21,7 @@ pub(crate) const READ_STAMP: &str = "read.stamp";
 const MARK_EVERY: Duration = Duration::from_secs(1);
 
 /// The mark of one reader of one flow folder.
-pub(crate) struct ReaderMark {
+pub struct ReaderMark {
     path: PathBuf,
     /// The milliseconds after `started` of the last mark, plus one (0: no mark yet).
     marked: AtomicU64,
@@ -46,8 +46,9 @@ impl ReaderMark {
         ReaderMark { path: folder.join(READ_STAMP), marked: AtomicU64::new(0) }
     }
 
-    /// Marks that this reader reads now. It does not allocate (an audio loop calls it).
-    pub(crate) fn mark(&self) {
+    /// Marks that this reader reads now. It does not allocate, but once a second it opens the mark file: an audio loop
+    /// lets another thread call it (wbs_rackio opener.rs).
+    pub fn mark(&self) {
         if facts_only_now() {
             return;
         }
