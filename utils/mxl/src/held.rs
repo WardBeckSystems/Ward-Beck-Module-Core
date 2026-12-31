@@ -11,11 +11,14 @@
 //! that makes its ring again writes new files: a head that stands still is asked at most each `LOOK_AGAIN` whether its
 //! files are still the ones at the paths, and they are opened again when not. A ring that cannot be held (unborn,
 //! shorter than its header says) is read by path as before, and tried again each `TRY_AGAIN`.
+//!
+//! On an audio thread the keeper (keeper.rs) looks at the files, opens the new ones and closes the old ones. The loop
+//! asks at the same times, reads the ring that it holds meanwhile, and takes the new one at its first look after the answer.
 
 use super::*;
 use crate::ringmap::{file_id, same_file_as};
 use std::path::PathBuf;
-use std::sync::MutexGuard;
+use std::sync::{MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 /// How often a head that stands still is asked whether its ring was made again.
@@ -24,9 +27,90 @@ const LOOK_AGAIN: Duration = Duration::from_millis(20);
 const TRY_AGAIN: Duration = Duration::from_millis(100);
 
 /// The open files of one ring.
-enum Held {
+pub(crate) enum Held {
     Native(RingMap),
     Continuous { data: File, channels: File, ids: (u64, u64) },
+}
+
+/// Which files a reader holds: ring.header and ring.data, or `data` and `channels`.
+#[derive(Clone, Copy)]
+pub(crate) enum FileIds {
+    Native((u64, u64)),
+    Continuous((u64, u64)),
+}
+
+impl Held {
+    fn ids(&self) -> FileIds {
+        match self {
+            Held::Native(map) => FileIds::Native(map.ids()),
+            Held::Continuous { ids, .. } => FileIds::Continuous(*ids),
+        }
+    }
+}
+
+/// What the keeper found at the paths of a ring.
+enum Answer {
+    /// The files that the reader holds.
+    Same,
+    /// Other files, opened.
+    Opened(Held),
+    /// A ring that cannot be held now.
+    Unheld,
+    /// No ring.
+    Gone,
+}
+
+/// A flow, the paths of its files, and the place for the keeper's answer.
+pub(crate) struct RingFiles {
+    flow: ExternalFlow,
+    native_paths: (PathBuf, PathBuf),
+    continuous_paths: (PathBuf, PathBuf),
+    answer: Mutex<Option<Answer>>,
+}
+
+impl RingFiles {
+    fn new(flow: ExternalFlow) -> RingFiles {
+        let pair = |first: &str, second: &str| (flow.folder.join(first), flow.folder.join(second));
+        let (native_paths, continuous_paths) = (pair("ring.header", "ring.data"), pair("data", "channels"));
+        RingFiles { flow, native_paths, continuous_paths, answer: Mutex::new(None) }
+    }
+
+    fn open(&self) -> Option<Held> {
+        if self.flow.is_native() {
+            return RingMap::open(&self.flow.folder).map(Held::Native);
+        }
+        let open = |path: &PathBuf| {
+            let file = File::open(path).ok()?;
+            let id = file_id(&file.metadata().ok()?);
+            Some((file, id))
+        };
+        open(&self.continuous_paths.0).zip(open(&self.continuous_paths.1))
+            .map(|((data, data_id), (channels, channels_id))| Held::Continuous { data, channels, ids: (data_id, channels_id) })
+    }
+
+    /// Tells if the files at the paths are still those with `ids`.
+    fn are_still(&self, ids: FileIds) -> bool {
+        let (paths, ids) = match ids {
+            FileIds::Native(ids) => (&self.native_paths, ids),
+            FileIds::Continuous(ids) => (&self.continuous_paths, ids),
+        };
+        same_file_as(&paths.0, ids.0) && same_file_as(&paths.1, ids.1)
+    }
+
+    /// Looks for a reader that holds the files with `ids`, and leaves the answer for it. Only the keeper calls it.
+    pub(crate) fn answer(&self, ids: Option<FileIds>) {
+        let answer = if ids.is_some_and(|ids| self.are_still(ids)) {
+            Answer::Same
+        } else {
+            match self.open() {
+                Some(held) => Answer::Opened(held),
+                None if self.flow.exists() => Answer::Unheld,
+                None => Answer::Gone,
+            }
+        };
+        // An answer that nobody took is closed here, after the lock.
+        let _untaken = self.answer.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).replace(answer);
+    }
 }
 
 #[derive(Default)]
@@ -35,13 +119,35 @@ struct State {
     tried: Option<Instant>,
     looked: Option<Instant>,
     head: Option<usize>,
+    /// There was no ring to hold at the last look.
+    gone: bool,
+    /// An audio loop asked the keeper to look, and has no answer yet.
+    asked: bool,
+    /// Since when the keeper finds a ring that cannot be held.
+    unheld: Option<Instant>,
+    /// Files that the keeper is to close.
+    closing: Option<Held>,
+}
+
+impl State {
+    /// Takes over what the keeper found.
+    fn follow(&mut self, answer: Answer) {
+        let is_unheld = matches!(answer, Answer::Unheld);
+        let held = match answer {
+            Answer::Same => return,
+            Answer::Opened(held) => Some(held),
+            Answer::Unheld | Answer::Gone => None,
+        };
+        // A ring that cannot be held is one that its writer is making, so there is none yet. One that stays so is read by path.
+        self.unheld = if is_unheld { self.unheld.or_else(|| Some(Instant::now())) } else { None };
+        self.gone = held.is_none() && self.unheld.is_none_or(|since| since.elapsed() < TRY_AGAIN);
+        self.closing = std::mem::replace(&mut self.held, held);
+    }
 }
 
 /// A flow of another writer, held open by one reader. It gives the flow's facts as the `ExternalFlow` it is made from.
 pub struct HeldRing {
-    flow: ExternalFlow,
-    native_paths: (PathBuf, PathBuf),
-    continuous_paths: (PathBuf, PathBuf),
+    files: Arc<RingFiles>,
     reader_mark: Arc<readers::ReaderMark>,
     /// False: this reader opens no file after `new`, and gives no head once its files are gone (`without_opening`).
     opens: bool,
@@ -52,7 +158,7 @@ pub struct HeldRing {
 impl std::ops::Deref for HeldRing {
     type Target = ExternalFlow;
     fn deref(&self) -> &ExternalFlow {
-        &self.flow
+        &self.files.flow
     }
 }
 
@@ -73,10 +179,8 @@ pub(crate) fn read_at(file: &File, bytes: &mut [u8], offset: u64) -> std::io::Re
 
 impl HeldRing {
     pub fn new(flow: ExternalFlow) -> HeldRing {
-        let pair = |first: &str, second: &str| (flow.folder.join(first), flow.folder.join(second));
-        let (native_paths, continuous_paths) = (pair("ring.header", "ring.data"), pair("data", "channels"));
         let reader_mark = Arc::new(readers::ReaderMark::new(&flow.folder));
-        let held_ring = HeldRing { flow, native_paths, continuous_paths, reader_mark, opens: true, state: Mutex::default() };
+        let held_ring = HeldRing { files: Arc::new(RingFiles::new(flow)), reader_mark, opens: true, state: Mutex::default() };
         held_ring.hold(&mut held_ring.state());
         held_ring
     }
@@ -107,34 +211,18 @@ impl HeldRing {
             return;
         }
         state.tried = Some(Instant::now());
-        state.held = if self.flow.is_native() {
-            RingMap::open(&self.flow.folder).map(Held::Native)
-        } else {
-            let open = |path: &PathBuf| {
-                let file = File::open(path).ok()?;
-                let id = file_id(&file.metadata().ok()?);
-                Some((file, id))
-            };
-            open(&self.continuous_paths.0).zip(open(&self.continuous_paths.1))
-                .map(|((data, data_id), (channels, channels_id))| Held::Continuous { data, channels, ids: (data_id, channels_id) })
-        };
-    }
-
-    fn current(&self, held: &Held) -> bool {
-        match held {
-            Held::Native(map) => map.current_at(&self.native_paths.0, &self.native_paths.1),
-            Held::Continuous { ids, .. } => same_file_as(&self.continuous_paths.0, ids.0) && same_file_as(&self.continuous_paths.1, ids.1),
-        }
+        state.held = self.files.open();
+        state.gone = state.held.is_none() && !self.exists();
     }
 
     /// The head of the held files: None when the ring's shape is no longer this flow's, or the head cannot be read.
     fn held_head(&self, held: &Held) -> Option<usize> {
         match held {
-            Held::Native(map) => self.flow.same_shape(&map.header()).then(|| map.head()),
+            Held::Native(map) => self.same_shape(&map.header()).then(|| map.head()),
             Held::Continuous { data, .. } => {
                 let mut bytes = [0u8; 8];
                 read_at(data, &mut bytes, 0xC8).ok()?;
-                Some((u64::from_le_bytes(bytes) % self.flow.buffer_length.max(1) as u64) as usize)
+                Some((u64::from_le_bytes(bytes) % self.buffer_length.max(1) as u64) as usize)
             }
         }
     }
@@ -142,8 +230,11 @@ impl HeldRing {
     /// `ExternalFlow::write_head`, from the held files.
     pub fn write_head(&self) -> Option<usize> {
         let state = &mut *self.state();
+        if keeper::serves_this_thread() {
+            return self.write_head_for_a_loop(state);
+        }
         self.hold(state);
-        let Some(held) = &state.held else { return if self.opens { self.flow.write_head() } else { None } };
+        let Some(held) = &state.held else { return if self.opens { self.files.flow.write_head() } else { None } };
         if matches!(held, Held::Native(_)) {
             // Also while the head stands still: a writer that stopped for want of readers starts again.
             self.reader_mark.mark();
@@ -151,7 +242,7 @@ impl HeldRing {
         let mut head = self.held_head(held);
         if (head.is_none() || head == state.head) && state.looked.is_none_or(|looked| looked.elapsed() >= LOOK_AGAIN) {
             state.looked = Some(Instant::now());
-            if !self.current(held) {
+            if !self.files.are_still(held.ids()) {
                 if !self.opens {
                     // The files stay open: the thread that takes this reader back closes them.
                     return None;
@@ -162,7 +253,7 @@ impl HeldRing {
                 self.hold(state);
                 head = match &state.held {
                     Some(held) => self.held_head(held),
-                    None => self.flow.write_head(),
+                    None => self.files.flow.write_head(),
                 };
             }
         }
@@ -170,14 +261,76 @@ impl HeldRing {
         head
     }
 
+    /// `write_head` on an audio thread: the keeper does the file work.
+    fn write_head_for_a_loop(&self, state: &mut State) -> Option<usize> {
+        self.take_answer(state);
+        if state.gone && !self.opens {
+            return None;
+        }
+        let head = match &state.held {
+            Some(held) => {
+                if matches!(held, Held::Native(_)) {
+                    self.reader_mark.mark();
+                }
+                self.held_head(held)
+            }
+            None if state.gone => None,
+            None => self.files.flow.write_head(),
+        };
+        let (is_due, every) = match &state.held {
+            Some(_) => (head.is_none() || head == state.head, LOOK_AGAIN),
+            None if state.gone => (true, LOOK_AGAIN),
+            None => (true, TRY_AGAIN),
+        };
+        if is_due && !state.asked && state.looked.is_none_or(|looked| looked.elapsed() >= every) {
+            let request = keeper::Request::Look(self.files.clone(), state.held.as_ref().map(Held::ids));
+            if keeper::offer(request).is_ok() {
+                (state.asked, state.looked) = (true, Some(Instant::now()));
+            }
+        }
+        state.head = head;
+        head
+    }
+
+    /// Takes the keeper's answer, when it is there, and gives the keeper the files that it replaces. It never waits.
+    fn take_answer(&self, state: &mut State) {
+        if state.asked && state.closing.is_none() {
+            let answer = match self.files.answer.try_lock() {
+                Ok(mut answer) => answer.take(),
+                Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner().take(),
+                Err(TryLockError::WouldBlock) => None,
+            };
+            if let Some(answer) = answer {
+                state.asked = false;
+                if self.opens {
+                    state.follow(answer);
+                } else if !matches!(answer, Answer::Same) {
+                    // The old files stay open: the thread that takes this reader back closes them.
+                    state.gone = true;
+                    state.closing = if let Answer::Opened(held) = answer { Some(held) } else { None };
+                }
+            }
+        }
+        if let Some(old) = state.closing.take() {
+            if let Err(keeper::Request::Close(old)) = keeper::offer(keeper::Request::Close(old)) {
+                state.closing = Some(old);
+            }
+        }
+    }
+
     /// `ExternalFlow::read_planar`, into `out` (one buffer for each channel, kept by the caller). It does not allocate
     /// once the buffers have the capacity.
     pub fn read_planar_into(&self, start: usize, count: usize, out: &mut Vec<Vec<f32>>) {
         let state = &mut *self.state();
-        self.hold(state);
-        let count = count.min(self.flow.buffer_length);
+        if !keeper::serves_this_thread() {
+            self.hold(state);
+        } else if state.held.is_none() && state.gone {
+            out.clear();
+            return;
+        }
+        let count = count.min(self.buffer_length);
         let Some(held) = &state.held else {
-            let planar = self.flow.read_planar(start, count);
+            let planar = self.files.flow.read_planar(start, count);
             out.resize_with(planar.len(), Vec::new);
             for (output_channel, channel) in out.iter_mut().zip(planar) {
                 output_channel.clear();
@@ -185,14 +338,14 @@ impl HeldRing {
             }
             return;
         };
-        out.resize_with(self.flow.channel_count, Vec::new);
+        out.resize_with(self.channel_count, Vec::new);
         for (channel, buffer) in out.iter_mut().enumerate() {
             buffer.clear();
             buffer.resize(count, 0.0);
             match held {
                 Held::Native(map) => map.read_samples(channel, start, buffer),
                 Held::Continuous { channels, .. } => {
-                    let buffer_length = self.flow.buffer_length;
+                    let buffer_length = self.buffer_length;
                     let (mut position, mut done) = (start % buffer_length, 0);
                     let mut raw = [0u8; 4096];
                     while done < count {
@@ -259,7 +412,17 @@ mod tests {
     /// A reader that opens no file gives no head once its writer made the ring again, also with the same shape.
     #[test]
     fn a_ring_without_opening_is_let_go_when_it_is_made_again() {
-        let base = base("without");
+        let_go_when_made_again("without");
+        // The same on an audio thread, where the keeper looks at the files.
+        let on_an_audio_thread = std::thread::spawn(|| {
+            wbs_common::real_time::declare_audio_thread();
+            let_go_when_made_again("without-loop");
+        });
+        on_an_audio_thread.join().unwrap();
+    }
+
+    fn let_go_when_made_again(name: &str) {
+        let base = base(name);
         let flow = writer(&base, 1);
         let external = ExternalFlow::native("wbs-held", "HELD", "dom", PathBuf::from(flow.flow_folder())).expect("ring.header");
         let held = HeldRing::new(external.clone()).without_opening().expect("a born ring");
@@ -267,14 +430,19 @@ mod tests {
         assert_eq!(held.write_head(), Some(100));
         let folder = flow.flow_folder().to_string();
         drop(flow);
-        fs::remove_dir_all(&folder).unwrap();
+        // Again when the keeper put a reader mark into it meanwhile.
+        while Path::new(&folder).exists() {
+            let _ = fs::remove_dir_all(&folder);
+        }
         assert!(HeldRing::new(external.clone()).without_opening().is_none(), "no ring to hold");
         let again = writer(&base, 1);
         write_planar(&again, &[vec![0.25; 300]]);
-        std::thread::sleep(LOOK_AGAIN * 2);
-        held.write_head(); // the head stands still: the files are looked at
-        std::thread::sleep(LOOK_AGAIN * 2);
-        assert_eq!(held.write_head(), None);
+        let started = Instant::now();
+        // The head stands still: the files are looked at.
+        while held.write_head().is_some() {
+            assert!(started.elapsed() < Duration::from_secs(5), "the old ring gives no head");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         assert_eq!(HeldRing::new(external).write_head(), Some(300));
         let _ = fs::remove_dir_all(&base);
     }

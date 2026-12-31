@@ -88,12 +88,12 @@ impl RingMap {
     ///
     /// Why: a writer that makes its ring again (a new size, after a sweep) writes new files: the reader maps them again.
     pub fn current(&self, folder: &Path) -> bool {
-        self.current_at(&folder.join("ring.header"), &folder.join("ring.data"))
+        same_file_as(&folder.join("ring.header"), self.ids.0) && same_file_as(&folder.join("ring.data"), self.ids.1)
     }
 
-    /// `current` with the two paths made already. Why: `HeldRing` asks on the audio thread, where nothing allocates.
-    pub(crate) fn current_at(&self, header_path: &Path, data_path: &Path) -> bool {
-        same_file_as(header_path, self.ids.0) && same_file_as(data_path, self.ids.1)
+    /// The ids of ring.header and ring.data when mapped.
+    pub(crate) fn ids(&self) -> (u64, u64) {
+        self.ids
     }
 
     /// The mapped header, for its shape.

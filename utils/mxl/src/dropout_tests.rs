@@ -77,6 +77,35 @@ fn a_reanchor_of_a_network_writer_counts_on_the_flow() {
     let _ = fs::remove_dir_all(&base);
 }
 
+/// The pacing loop of the NDI (Network Device Interface), WebRTC (Web Real-Time Communication) and Codec-Link receivers
+/// asks `due` before each `write_at`, so `due` takes the jump. It counts one underrun all the same, one time; a start
+/// after a stop of more than a second counts none (WardBeckSystems/WBSps.ca-Site-building-tools#132).
+#[test]
+fn a_reanchor_of_a_paced_writer_counts_on_the_flow() {
+    let base = base("paced");
+    let flow = MxlFlow::new(&base, "dom", "wbs-flow-paced", "PACED", 48000, 1, 48000, 256, "receiver");
+    flow.birth();
+    let mut writer = ClockedWriter::default();
+    let mut tick = |now: u64| {
+        let due = writer.due(now, 48000);
+        writer.write_at(&flow, now, &[vec![0.0; due]]);
+        (writer.slips, flow.header().underrun_count)
+    };
+    let now = media_now(48000);
+    assert_eq!((tick(now), tick(now + 48)), ((0, 0), (0, 0)));
+    assert_eq!(tick(now + 9600), (1, 1), "0.2 seconds late: the cursor jumps");
+    assert_eq!(tick(now + 9648), (1, 1), "counted one time");
+    // The last write of the flow is 2 seconds old: the writer had stopped.
+    let maps = flow.maps.read().unwrap();
+    let before = (current_tai_nanoseconds() - 2_000_000_000).to_le_bytes();
+    // SAFETY: bytes 24 to 31 of the mapped header are the time of the last write.
+    unsafe { std::ptr::copy_nonoverlapping(before.as_ptr(), maps.header_writer.add(24), 8) };
+    drop(maps);
+    assert_eq!(tick(now + 96_000), (2, 1), "a start after a stop");
+    assert_eq!(tick(now + 96_048), (2, 1), "and it is not counted later");
+    let _ = fs::remove_dir_all(&base);
+}
+
 /// Writers that make one flow's files at the same time, each with another size, never fault: each makes its new
 /// ring.data under its own name before the rename.
 ///

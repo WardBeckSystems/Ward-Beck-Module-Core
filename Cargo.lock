@@ -1276,6 +1276,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-as-run"
+version = "26.12.22"
+dependencies = [
+ "wbs-common",
+ "wbs-pass-proof",
+]
+
+[[package]]
 name = "wbs-asset-address"
 version = "26.12.22"
 dependencies = [
