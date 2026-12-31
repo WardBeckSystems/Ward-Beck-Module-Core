@@ -38,6 +38,10 @@ pub struct Hop {
     /// The application that makes the flow, as it declared itself (shape.rs): what other machines see of the flow at
     /// the top of its SDP. None: not declared (or a PipeWire node).
     pub app: Option<crate::shape::AppTag>,
+    /// What the flow carries that a console must know of: "tone" (a test generator that runs), "talkback/talk",
+    /// "talkback/station/<n>". The mark is on the flow that makes it; `marked_upstream_with` finds it from a flow
+    /// further down. Why: TONE OFF and the two presses for tone to a main find tone by this mark, not by words.
+    pub carries: Vec<String>,
 }
 
 impl Hop {
@@ -67,6 +71,14 @@ impl Hop {
     /// waits for a source from a flow that lost one.
     pub fn idle(mut self) -> Hop {
         self.idle = true;
+        self
+    }
+    /// Marks what the flow carries ("tone"). The same mark two times is one. Why: see `carries`.
+    pub fn carries(mut self, mark: impl Into<String>) -> Hop {
+        let mark = mark.into();
+        if !mark.is_empty() && !self.carries.contains(&mark) {
+            self.carries.push(mark);
+        }
         self
     }
     /// Adds to the last step the API (Application Programming Interface) URL (Uniform Resource Locator) path (with its
@@ -267,7 +279,12 @@ impl Hop {
             })
             .collect();
         let app = self.app.as_ref().map(|app| serde_json::json!({"name": app.name, "model": app.model, "domain": app.domain, "svg": app.svg}));
-        serde_json::json!({"inputs": inputs, "steps": self.steps, "idle": self.idle, "app": app})
+        let mut json = serde_json::json!({"inputs": inputs, "steps": self.steps, "idle": self.idle, "app": app});
+        // Only a marked hop has the key: the JSON of every other hop is as it was.
+        if !self.carries.is_empty() {
+            json["carries"] = serde_json::json!(self.carries);
+        }
+        json
     }
     /// Makes a hop from its JSON (`json`). None when it is not a hop. Why: the process that asked reads it.
     pub fn from_json(json: &serde_json::Value) -> Option<Hop> {
@@ -286,6 +303,11 @@ impl Hop {
             .map(|steps| steps.iter().filter_map(|step| step.as_str().map(String::from)).collect())
             .unwrap_or_default();
         hop.idle = json.get("idle").and_then(|idle| idle.as_bool()).unwrap_or(false);
+        hop.carries = json
+            .get("carries")
+            .and_then(|marks| marks.as_array())
+            .map(|marks| marks.iter().filter_map(|mark| mark.as_str().map(String::from)).collect())
+            .unwrap_or_default();
         hop.app = json.get("app").filter(|app| app.is_object()).map(|app| {
             let text_of = |key: &str| app.get(key).and_then(|value| value.as_str()).unwrap_or("").to_string();
             crate::shape::AppTag { name: text_of("name"), model: text_of("model"), domain: text_of("domain"), svg: text_of("svg") }
@@ -398,6 +420,40 @@ pub fn upstream(flow: &str) -> Vec<String> {
     upstream_with(flow, &hop)
 }
 
+/// Gives each flow that carries `mark` on the paths of the flows `starts`: the flow that has the mark, nearest first,
+/// each one time. The walk does not enter a flow for which `stops_at` is true (it is not looked at, and nothing behind
+/// it), so a console can stop at its own outputs. A flow that was seen is not followed again, so a loop ends the walk.
+/// A marked flow is not followed further: what feeds a generator is not the question.
+///
+/// Why: TONE OFF asks "does this strip carry tone" from the input of the strip (XTM (Ward-Beck XTM console) issue
+/// 403). The tests give their own lookup.
+pub fn marked_upstream_with(starts: &[String], mark: &str, stops_at: &dyn Fn(&str) -> bool, lookup: &dyn Fn(&str) -> Option<Hop>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut to_visit: Vec<String> = starts.iter().rev().cloned().collect();
+    while let Some(visiting) = to_visit.pop() {
+        if visiting.is_empty() || stops_at(&visiting) || !seen.insert(visiting.clone()) {
+            continue;
+        }
+        let Some(hop) = lookup(&visiting) else { continue };
+        if hop.carries.iter().any(|carried| carried == mark) {
+            out.push(visiting);
+            continue;
+        }
+        to_visit.extend(hop.inputs.into_iter().rev().filter_map(|input| match input {
+            Input::Flow(input_flow) => Some(input_flow),
+            Input::Origin(_) => None,
+        }));
+    }
+    out
+}
+
+/// Gives each flow that carries `mark` on the paths of `starts`, from the registered applications (as
+/// `marked_upstream_with`). Why: the FADERS look for tone with it. The caller must not hold a lock that a lookup takes.
+pub fn marked_upstream(starts: &[String], mark: &str, stops_at: &dyn Fn(&str) -> bool) -> Vec<String> {
+    marked_upstream_with(starts, mark, stops_at, &hop)
+}
+
 /// Gives text that is safe in an SDP: printable, no line breaks, at most `maximum_characters` characters.
 /// Why: a line break in a step would break the SDP.
 pub fn sdp_text(text: &str, maximum_characters: usize) -> String {
@@ -407,6 +463,43 @@ pub fn sdp_text(text: &str, maximum_characters: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_mark_goes_over_as_json_and_an_unmarked_hop_is_as_before() {
+        let tone = Hop::new().origin("generator: POD-33 REF 1").carries("tone").carries("tone").carries("");
+        assert_eq!(tone.carries, ["tone"]);
+        assert_eq!(tone.json()["carries"], serde_json::json!(["tone"]));
+        assert_eq!(Hop::from_json(&tone.json()).unwrap(), tone);
+        let plain = Hop::new().flow("wbs-a").step("EQ");
+        assert!(plain.json().get("carries").is_none());
+        assert_eq!(Hop::from_json(&plain.json()).unwrap(), plain);
+    }
+
+    #[test]
+    fn the_mark_is_found_upstream_through_a_loop_with_a_stop_and_from_two_generators() {
+        let lookup = |flow: &str| -> Option<Hop> {
+            match flow {
+                "tone-1" | "tone-2" => Some(Hop::new().origin("generator").carries("tone")),
+                "time-code" => Some(Hop::new().origin("generator: time code")),
+                "equaliser-out" => Some(Hop::new().flow("tone-1").step("EQ")),
+                "router-out" => Some(Hop::new().flow("equaliser-out")),
+                "mix" => Some(Hop::new().flow("router-out").flow("tone-2").flow("time-code")),
+                // a loop: the effect takes the master, the master takes the effect
+                "master" => Some(Hop::new().flow("effect").flow("tone-1")),
+                "effect" => Some(Hop::new().flow("master")),
+                _ => None,
+            }
+        };
+        let never = |_: &str| false;
+        let from = |starts: &[&str], stops_at: &dyn Fn(&str) -> bool| marked_upstream_with(&starts.iter().map(|start| start.to_string()).collect::<Vec<_>>(), "tone", stops_at, &lookup);
+        assert_eq!(from(&["router-out"], &never), ["tone-1"], "through the equaliser and the router");
+        assert_eq!(from(&["mix"], &never), ["tone-1", "tone-2"], "two generators, each one time, nearest first");
+        assert_eq!(from(&["time-code"], &never), Vec::<String>::new(), "a generator without the mark is no tone");
+        assert_eq!(from(&["effect"], &never), ["tone-1"], "a loop ends");
+        assert_eq!(from(&["effect"], &|flow| flow == "master"), Vec::<String>::new(), "the walk stops at the console's own output");
+        assert_eq!(from(&["router-out", "tone-2", "nothing"], &never), ["tone-1", "tone-2"]);
+        assert_eq!(marked_upstream_with(&["mix".to_string()], "talkback/talk", &never, &lookup), Vec::<String>::new());
+    }
+
     #[test]
     fn a_link_that_would_close_a_loop_is_refused() {
         use super::{chain, link, links, pipewire_node};
