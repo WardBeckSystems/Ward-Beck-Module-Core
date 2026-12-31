@@ -4,7 +4,7 @@
 //! Why a separate file: the contract (lib.rs) says what a plugin is. This file holds the plugins and routes to them.
 //! The host (main.rs, http.rs, sockets.rs) and each `plug()` use it, through the re-exports in lib.rs.
 
-use crate::{params, process, undo, Device, Egress, Plugin, RouteResult};
+use crate::{inputs, params, process, undo, Device, Egress, Plugin, RouteResult};
 use std::sync::{OnceLock, RwLock};
 
 /// Gives the list of plugged-in plugins. The parameter registry (/api/params) and its change log are first.
@@ -12,7 +12,7 @@ use std::sync::{OnceLock, RwLock};
 fn registry() -> &'static RwLock<Vec<&'static dyn Plugin>> {
     static REGISTRY: OnceLock<RwLock<Vec<&'static dyn Plugin>>> = OnceLock::new();
     // The routes of the parameter registry (/api/params) and of its change log (/api/params/history, /undo) are first.
-    REGISTRY.get_or_init(|| RwLock::new(vec![&params::ParameterService as &'static dyn Plugin, &undo::Undo as &'static dyn Plugin]))
+    REGISTRY.get_or_init(|| RwLock::new(vec![&params::ParameterService as &'static dyn Plugin, &undo::Undo as &'static dyn Plugin, &inputs::InputService as &'static dyn Plugin]))
 }
 
 /// Takes the registry's own routes (the parameter registry and its change log) out of this process.
@@ -20,7 +20,7 @@ fn registry() -> &'static RwLock<Vec<&'static dyn Plugin>> {
 /// Why: in a Tap of one process per rack, one rack holds the registry, its reader thread and its change log
 /// (docs/PROCESSES.md). The other racks call it there, so their copies must not answer or read.
 pub fn drop_builtins() {
-    registry().write().unwrap_or_else(|poisoned| poisoned.into_inner()).retain(|plugin| !matches!(plugin.name(), "params" | "rewindle"));
+    registry().write().unwrap_or_else(|poisoned| poisoned.into_inner()).retain(|plugin| !matches!(plugin.name(), "params" | "rewindle" | "inputs"));
 }
 
 /// Plugs in an application. Why: the `plug()` of each plugin calls it. The host calls each `plug()` (build.rs).

@@ -572,6 +572,7 @@ fn read(only: Option<&BTreeSet<String>>, whos: &BTreeMap<String, Who>) -> usize 
 ///
 /// Why: the values must be ready before a page opens.
 fn run() {
+    crate::inputs::synchronize();
     read(None, &BTreeMap::new());
     let mut last = Instant::now();
     while !wbs_common::is_shutting_down() {
@@ -592,6 +593,7 @@ fn run() {
         }
         let every = if quick { Duration::from_millis(250) } else { Duration::from_secs(2) };
         if last.elapsed() >= every {
+            crate::inputs::synchronize();
             read(None, &poked);
             last = Instant::now();
         } else if !poked.is_empty() {
