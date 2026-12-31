@@ -235,12 +235,27 @@ impl Configuration {
     }
 }
 
-/// Saves the settings of this process, with `"modules"` (the install choice) as the file has it now. Why: each process
-/// keeps the file as it read it at its start, so a later save of one setting must not undo a choice made since
-/// (Ward-Beck-Audio-Tap#84).
+/// The key of `tap.json` with the choices for single network adapters (wbs-net, adapter.rs). A person writes it, the Tap
+/// only reads it.
+pub const ADAPTERS_KEY: &str = "adapters";
+
+/// Saves the settings of this process, with `"modules"` (the install choice) and `"adapters"` as the file has them now.
+/// Why: each process keeps the file as it read it at its start, so a later save of one setting must not undo a choice
+/// made since (Ward-Beck-Audio-Tap#84, #183).
 fn save_keeping_choice(mut configuration: Configuration, path: &std::path::Path) -> Result<(), String> {
-    if let Some(choice) = Configuration::load(path).rest.get("modules") {
+    let now = Configuration::load(path);
+    if let Some(choice) = now.rest.get("modules") {
         configuration.rest.insert("modules".into(), choice.clone());
+    }
+    match now.rest.get(ADAPTERS_KEY) {
+        Some(choice) => {
+            configuration.rest.insert(ADAPTERS_KEY.into(), choice.clone());
+        }
+        // the person removed it from a file that reads well (a file that is not JSON gives no key at all)
+        None if !now.rest.is_empty() => {
+            configuration.rest.shift_remove(ADAPTERS_KEY);
+        }
+        None => {}
     }
     configuration.save(path)
 }
@@ -695,6 +710,25 @@ mod tests {
         assert_eq!(Configuration::load(&file), Configuration::from_json(&back));
         std::fs::write(&file, "not json").unwrap();
         assert_eq!(Configuration::load(&file), Configuration::default());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A choice for an adapter that a person writes while the Tap runs stays, and one that a person removes stays away.
+    #[test]
+    fn a_save_keeps_the_adapters_of_the_file() {
+        let folder = std::env::temp_dir().join(format!("wbs-profile-adapters-{}", std::process::id()));
+        let file = folder.join("tap.json");
+        let at_start = Configuration::from_json(&json!({"profile": "full", "adapters": {"wlan0": {"policy": "local_only"}}}));
+        let choice = json!({"wlan0": {"policy": "full"}});
+        Configuration::from_json(&json!({"profile": "full", "adapters": choice})).save(&file).unwrap();
+        save_keeping_choice(at_start.clone(), &file).unwrap();
+        assert_eq!(Configuration::load(&file).rest[ADAPTERS_KEY], choice);
+        Configuration::from_json(&json!({"profile": "full"})).save(&file).unwrap();
+        save_keeping_choice(at_start.clone(), &file).unwrap();
+        assert!(!Configuration::load(&file).rest.contains_key(ADAPTERS_KEY));
+        std::fs::write(&file, "{ half").unwrap();
+        save_keeping_choice(at_start.clone(), &file).unwrap();
+        assert_eq!(Configuration::load(&file).rest[ADAPTERS_KEY], at_start.rest[ADAPTERS_KEY]);
         let _ = std::fs::remove_dir_all(&folder);
     }
 

@@ -190,6 +190,8 @@ pub fn wait_or_stopped(stop: &std::sync::atomic::AtomicBool, seconds: f64) -> bo
     }
 }
 
+mod medium;
+pub use medium::{medium, Medium};
 mod multicast_interface;
 pub use multicast_interface::{find_interface, interface_setting, version_4_interfaces, ChosenInterface};
 

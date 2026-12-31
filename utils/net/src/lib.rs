@@ -4,10 +4,22 @@
 //!
 //! Why: these applications must not depend on each other. They share these helpers through this crate.
 //!
-//! - join.rs: the multicast join, behind the `receive` gate of the install profile.
+//! - adapter.rs: the network adapters, what carries each one, and which are local only (Wi-Fi, by default).
+//! - join.rs: the multicast join, behind the `receive` gate of the install profile and the adapters.
+//! - send.rs: the send gate, its partner: what a sender asks before a packet leaves by an adapter.
+//! - mdns.rs: the Bonjour daemon that keeps off the local only adapters (feature `mdns`).
 
+mod adapter;
+pub use adapter::{adapters, any_local_only, follow_local_only, is_local_only, json, log_warnings, set_adapters_for_test, AdapterPolicy, NetworkAdapter};
+pub use wbs_sys::Medium;
 mod join;
-pub use join::{join_multicast_version_4, refused};
+pub use join::{join_multicast_version_4, refuse_join_on_address, refused};
+#[cfg(feature = "mdns")]
+mod mdns;
+#[cfg(feature = "mdns")]
+pub use mdns::service_daemon;
+mod send;
+pub use send::{refuse_send, GatedSocket, SendGate};
 
 use std::net::Ipv4Addr;
 use std::sync::OnceLock;
