@@ -25,6 +25,11 @@ pub struct HeldReader {
     /// One buffer for each channel, with room for `MAXIMUM_BLOCK` frames.
     block: Vec<Vec<f32>>,
     pub(crate) notes: Arc<Notes>,
+    /// Where the write head was when the opener thread opened the flow.
+    opened_at: usize,
+    /// The number of meetings that the loop had with the opener thread: at the opening, and then the passes that went by
+    /// before the loop took the reader, without the one that took it.
+    pub(crate) meetings: u64,
 }
 
 impl HeldReader {
@@ -43,8 +48,9 @@ impl HeldReader {
             Reader::Ext(ring) => Reader::Ext(Box::new(ring.without_opening()?)),
         };
         let block = (0..reader.channels()).map(|_| Vec::with_capacity(MAXIMUM_BLOCK)).collect();
-        let mut held = HeldReader { reader, cursor: 0, block, notes: Arc::default() };
+        let mut held = HeldReader { reader, cursor: 0, block, notes: Arc::default(), opened_at: 0, meetings: 0 };
         held.start_at_head();
+        held.opened_at = held.cursor;
         Some(held)
     }
 
@@ -79,16 +85,36 @@ impl HeldReader {
         self.cursor = self.head().unwrap_or(self.cursor);
     }
 
+    /// Goes to where the write head was at the opening, plus `pass_frames` for each pass that went by since then, but
+    /// never past the write head. Call it before the first read.
+    ///
+    /// Why: a recorder must not lose the frames that came between the opening and the pass that takes the reader. The
+    /// frames of a pass that went by without the reader have no place any more: to read them would move all later ones.
+    pub fn start_where_opened(&mut self, pass_frames: usize) {
+        if let Some(head) = self.head() {
+            let ring_length = self.reader.ring_length().max(1);
+            let since = (head + ring_length - self.opened_at) % ring_length;
+            let gone_by = (self.meetings as usize).saturating_mul(pass_frames).min(since);
+            self.cursor = (self.opened_at + gone_by) % ring_length;
+        }
+    }
+
     /// Gives the number of new frames, at most `MAXIMUM_BLOCK` (None: the flow was let go). A reader that is further
     /// behind jumps ahead.
     pub fn available(&mut self) -> Option<usize> {
+        self.available_up_to(MAXIMUM_BLOCK)
+    }
+
+    /// Does the work of `available` with a limit of `most` frames. Why: a recorder catches up after a stall and must lose
+    /// nothing. It reads them in more than one `read`, each of at most `MAXIMUM_BLOCK` frames.
+    pub fn available_up_to(&mut self, most: usize) -> Option<usize> {
         let head = self.head()?;
         let ring_length = self.reader.ring_length().max(1);
         let available = (head + ring_length - self.cursor) % ring_length;
-        if available > MAXIMUM_BLOCK {
-            self.cursor = (head + ring_length - MAXIMUM_BLOCK) % ring_length;
+        if available > most {
+            self.cursor = (head + ring_length - most) % ring_length;
         }
-        Some(available.min(MAXIMUM_BLOCK))
+        Some(available.min(most))
     }
 
     /// Lets all but the newest `frame_count` frames go. Why: what waited in an input while it was not the clock is old
@@ -97,6 +123,20 @@ impl HeldReader {
         if let Some(head) = self.head() {
             let ring_length = self.reader.ring_length().max(1);
             self.cursor = (head + ring_length - frame_count.min(ring_length)) % ring_length;
+        }
+    }
+
+    /// Gives the number of frames that still wait in a flow of this process that its writer let go (0 for all others).
+    /// `read` gives them: it makes no file again.
+    ///
+    /// Why: a recorder must not lose the last frames of a source that goes away.
+    pub fn rest(&self) -> usize {
+        match &self.reader {
+            Reader::Own(flow) if flow.is_let_go() => {
+                let ring_length = self.reader.ring_length().max(1);
+                (flow.write_head() + ring_length - self.cursor) % ring_length
+            }
+            _ => 0,
         }
     }
 

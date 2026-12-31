@@ -14,7 +14,7 @@
 
 use crate::held_reader::{HeldReader, Notes};
 use crate::{lock, Reader};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, TryLockError, Weak};
 use std::thread::Thread;
 use std::time::{Duration, Instant};
@@ -117,6 +117,8 @@ pub struct Desk {
     times: Mutex<(Option<Instant>, Option<Instant>)>,
     thread: OnceLock<Thread>,
     stop: AtomicBool,
+    /// The meetings of the loop until now, one in each pass ([`Opener::meet`]).
+    meetings: AtomicU64,
 }
 
 /// What the loop wants at one place.
@@ -149,7 +151,7 @@ impl Opener {
         let room = 2 * places;
         let name = || String::with_capacity(NAME_ROOM);
         let mail = Mail { places: (0..places).map(|_| Place { source: name(), ..Place::default() }).collect(), ready: Vec::with_capacity(room), absent: Vec::with_capacity(room), returned: Vec::with_capacity(room), asked: false };
-        let desk = Desk { mail: Mutex::new(mail), times: Mutex::new((None, None)), thread: OnceLock::new(), stop: AtomicBool::new(false) };
+        let desk = Desk { mail: Mutex::new(mail), times: Mutex::new((None, None)), thread: OnceLock::new(), stop: AtomicBool::new(false), meetings: AtomicU64::new(0) };
         Opener { desk: Arc::new(desk), wishes: (0..places).map(|_| Wish { source: name(), ..Wish::default() }).collect(), changed: false, asked: false, returned: Vec::with_capacity(room) }
     }
 
@@ -197,6 +199,12 @@ impl Opener {
     /// Why: its writer made the flow again, or it is gone.
     pub fn again(&mut self, place: usize, reader: HeldReader, now: Instant) {
         self.give_back(reader);
+        self.want_again(place, now);
+    }
+
+    /// Wants the same flow again at `now` while the loop keeps the old reader for what waits in it
+    /// ([`HeldReader::rest`]). The loop gives that one back itself. It allocates nothing.
+    pub fn want_again(&mut self, place: usize, now: Instant) {
         self.wishes[place].again = !self.wishes[place].changed;
         self.renew(place, now);
     }
@@ -223,6 +231,7 @@ impl Opener {
     /// Meets the thread, when it does not hold the mailbox now: gives it the changed wishes and the returned readers, and
     /// gives each opened reader to `take`, with its place. `take` gives back what it does not keep. It never waits.
     pub fn meet(&mut self, mut take: impl FnMut(usize, HeldReader) -> Option<HeldReader>) {
+        let gone_by = self.desk.meetings.fetch_add(1, Ordering::AcqRel);
         let mut mail = match self.desk.mail.try_lock() {
             Ok(mail) => mail,
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
@@ -233,6 +242,7 @@ impl Opener {
             let wish = &mut self.wishes[place];
             if wish.ticket == ticket {
                 wish.asked_at = None;
+                reader.meetings = gone_by - reader.meetings;
                 reader.start_at_head(); // what came since the opening is old audio
                 self.returned.extend(take(place, reader));
             } else {
@@ -332,7 +342,10 @@ impl Desk {
         }
         clerk.settle(&mut tried);
         for (ticket, entry) in tickets.into_iter().zip(tried) {
-            let opened = entry.reader.and_then(make_ready);
+            let mut opened = entry.reader.and_then(make_ready);
+            if let Some((held, _)) = &mut opened {
+                held.meetings = self.meetings.load(Ordering::Acquire); // now: the opening itself can take a pass
+            }
             let mut mail = lock(&self.mail);
             let mail = &mut *mail;
             let place = &mut mail.places[entry.place];
