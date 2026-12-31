@@ -125,6 +125,7 @@ meter-sacn	SYSTEM	-	-
 ledger	SYSTEM	-	-
 catalogue	SYSTEM	-	-
 import	SYSTEM	-	-
+as-run	SYSTEM	-	-
 proxies	SYSTEM	-	-
 ptz	VIDEO	vbptz	is04
 ccu	VIDEO	vbccu	-

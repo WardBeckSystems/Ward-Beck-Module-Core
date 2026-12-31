@@ -1,0 +1,13 @@
+[package]
+name = "wbs-as-run"
+description = "What a player tells the as-run log: started, ended, stopped, cut, failed. The calls are for the audio pass: they take no memory, open no file and never wait"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+wbs-common.workspace = true
+
+[dev-dependencies]
+wbs-pass-proof.workspace = true
