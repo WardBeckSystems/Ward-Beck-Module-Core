@@ -123,6 +123,9 @@ engine	ANALYZERS	meterbunch	-
 daw	SYSTEM	-	-
 meter-sacn	SYSTEM	-	-
 ledger	SYSTEM	-	-
+catalogue	SYSTEM	-	-
+import	SYSTEM	-	-
+proxies	SYSTEM	-	-
 ptz	VIDEO	vbptz	is04
 ccu	VIDEO	vbccu	-
 vmix	VIDEO	vbvmix	-
@@ -140,4 +143,5 @@ lighting	VIDEO	vblighting,vblightplace	-
 x-vlc	VIDEO	vbvlc	-
 x-companions	VIDEO	vbcompanions	-
 x-blackmagic	VIDEO	vbtally	-
+x-camera-follow	VIDEO	-	x-blackmagic,a566
 -	VIDEO	obs	-
