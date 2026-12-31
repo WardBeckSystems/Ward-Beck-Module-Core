@@ -17,6 +17,7 @@
 pub mod batch;
 pub mod blocks;
 pub mod buses;
+pub mod command;
 pub mod inputs;
 pub mod params;
 pub mod path;

@@ -4,7 +4,7 @@
 //! Why a separate file: the contract (lib.rs) says what a plugin is. This file holds the plugins and routes to them.
 //! The host (main.rs, http.rs, sockets.rs) and each `plug()` use it, through the re-exports in lib.rs.
 
-use crate::{inputs, params, process, undo, Device, Egress, Plugin, RouteResult};
+use crate::{command, inputs, params, process, undo, Device, Egress, Plugin, RouteResult};
 use std::sync::{OnceLock, RwLock};
 
 /// Gives the list of plugged-in plugins. The parameter registry (/api/params) and its change log are first.
@@ -47,10 +47,11 @@ pub fn route_get(path: &str, query: &str) -> Option<RouteResult> {
     plugins().into_iter().find_map(|plugin| plugin.get(path, query)).or_else(|| process::remote(&process::Call::Get { path, query }))
 }
 
-/// Gives the answer of the first plugin that owns POST `path`. Then it marks the parameters of `path` as changed.
+/// Gives the answer of the first plugin that owns POST `path`. Then it marks the parameters of `path` as changed, and the
+/// listener of the commands hears it (command.rs).
 /// Why: the host has no API routes of its own, and the parameter registry must read a changed value at once.
 pub fn route_post(path: &str, body: &str) -> Option<RouteResult> {
-    let result = plugins().into_iter().find_map(|plugin| plugin.post(path, body)).or_else(|| process::remote(&process::Call::Post { path, body }));
+    let result = command::run(path, body, || plugins().into_iter().find_map(|plugin| plugin.post(path, body)).or_else(|| process::remote(&process::Call::Post { path, body })));
     // The registry reads again, at once, the parameters that this path sets.
     if result.is_some() {
         params::touched(path);
