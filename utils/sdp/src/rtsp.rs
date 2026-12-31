@@ -37,10 +37,13 @@ pub fn percent_encode(segment: &str) -> String {
 /// Why: the Discovery server must find a stream by the name in a requested /by-name/ path.
 pub use wbs_common::percent_decode;
 
+/// The most bytes of a reply. Why: the devices of the network give these replies.
+const LONGEST_REPLY: usize = 65_536;
+
 /// Sends an RTSP DESCRIBE to `url` and gives the SDP of the reply, or the reason of the failure.
 ///
-/// Side effects: a TCP (Transmission Control Protocol) connection; each step waits at most `timeout`. The reply is
-/// limited to 64 kibibytes.
+/// Side effects: a TCP (Transmission Control Protocol) connection; the connect and the whole reply each wait at most
+/// `timeout`. The reply is limited to 64 kibibytes.
 ///
 /// Why: a RAVENNA device gives its SDP only through RTSP. Discovery needs that SDP to list and receive the stream.
 pub fn describe(url: &str, timeout: std::time::Duration) -> Result<String, String> {
@@ -49,13 +52,19 @@ pub fn describe(url: &str, timeout: std::time::Duration) -> Result<String, Strin
     let (host, port, _) = rtsp_parts(url).ok_or_else(|| format!("not an rtsp:// URL: {url}"))?;
     let address = (host.as_str(), port).to_socket_addrs().map_err(|error| format!("{host}: {error}"))?.next().ok_or("no address")?;
     let mut connection = std::net::TcpStream::connect_timeout(&address, timeout).map_err(|error| format!("connect {address}: {error}"))?;
-    let _ = connection.set_read_timeout(Some(timeout));
+    let _ = connection.set_write_timeout(Some(timeout));
+    let started = std::time::Instant::now();
     connection
         .write_all(format!("DESCRIBE {url} RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\nUser-Agent: Ward-Beck Discovery\r\n\r\n").as_bytes())
         .map_err(|error| format!("send: {error}"))?;
     let mut reply = Vec::new();
     let mut chunk = [0u8; 4096];
     loop {
+        let left = timeout.saturating_sub(started.elapsed());
+        if left.is_zero() {
+            return Err("no whole reply in time".into());
+        }
+        let _ = connection.set_read_timeout(Some(left));
         let byte_count = connection.read(&mut chunk).map_err(|error| format!("read: {error}"))?;
         if byte_count == 0 {
             break;
@@ -69,6 +78,9 @@ pub fn describe(url: &str, timeout: std::time::Duration) -> Result<String, Strin
                 .find(|(name, _)| name.trim().eq_ignore_ascii_case("content-length"))
                 .and_then(|(_, value)| value.trim().parse::<usize>().ok())
                 .unwrap_or(0);
+            if content_length > LONGEST_REPLY {
+                return Err("reply too long".into());
+            }
             if reply.len() >= head_end + 4 + content_length {
                 let status = head.lines().next().unwrap_or("");
                 if !status.contains(" 200 ") {
@@ -78,7 +90,7 @@ pub fn describe(url: &str, timeout: std::time::Duration) -> Result<String, Strin
                 return if body.trim_start().starts_with("v=") { Ok(body) } else { Err("no SDP in the reply".into()) };
             }
         }
-        if reply.len() > 65536 {
+        if reply.len() > LONGEST_REPLY {
             return Err("reply too long".into());
         }
     }
@@ -127,6 +139,32 @@ pub fn rtsp_response(code: u16, reason: &str, cseq: Option<&str>, extra: &str, s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A device that names an impossible length, or that sends its reply byte after byte, gives an error in time.
+    #[test]
+    fn a_wrong_or_slow_reply_is_an_error() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut request = [0u8; 1024];
+                let length = stream.read(&mut request).unwrap_or(0);
+                if String::from_utf8_lossy(&request[..length]).contains("/slow") {
+                    while stream.write_all(b"x").is_ok() {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                } else {
+                    let _ = write!(stream, "RTSP/1.0 200 OK\r\nContent-Length: {}\r\n\r\nv=0", usize::MAX);
+                }
+            }
+        });
+        let timeout = std::time::Duration::from_millis(500);
+        assert_eq!(describe(&format!("rtsp://{address}/large"), timeout), Err("reply too long".into()));
+        let started = std::time::Instant::now();
+        assert!(describe(&format!("rtsp://{address}/slow"), timeout).is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
 
     #[test]
     fn rtsp_bits() {

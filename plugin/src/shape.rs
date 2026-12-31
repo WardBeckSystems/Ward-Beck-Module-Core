@@ -187,7 +187,7 @@ impl Domain {
         }
         format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-50 -50 100 100\" aria-label=\"{}\"><g fill=\"{colour}\"><circle r=\"12\"/>{parts}</g></svg>",
-            self.name()
+            self.name().replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")
         )
     }
 }
@@ -252,6 +252,12 @@ mod tests {
         use Domain::*;
         [Inputs, Outputs, Console, Summing, Placement, Filters, Dynamics, Mixers, Effects, Monitoring, Intercom, Turrets, Panels, Timing, Clocks, Synchronization, Captioning, LabTestBench, Recording, Playout, Moip, Mxl, Nmos, Control, Tones, Analyzers, Logic, Scte, Remote]
     };
+
+    #[test]
+    fn a_quote_in_a_name_stays_in_its_place() {
+        static QUOTED: PlaceShape = PlaceShape { name: "\"<&", petal_count: 3, petal: Petal::Dot, colour: "#000000" };
+        assert!(Domain::Place(&QUOTED).svg().contains("aria-label=\"&quot;&lt;&amp;\""));
+    }
 
     #[test]
     fn every_domain_has_a_shape_of_its_own() {

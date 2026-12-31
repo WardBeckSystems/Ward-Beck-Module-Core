@@ -559,7 +559,8 @@ fn read(only: Option<&BTreeSet<String>>, whos: &BTreeMap<String, Who>) -> usize 
     let mut changed = 0;
     for get_path in gets {
         // The lock is not held while a module answers, because its GET can take its own locks.
-        let answer = crate::plugins().into_iter().find_map(|plugin| plugin.get(&get_path, ""));
+        // Why the guard: a module that fails must not end the reader of all the others.
+        let answer = wbs_common::guard(|| crate::plugins().into_iter().find_map(|plugin| plugin.get(&get_path, ""))).flatten();
         if let Some(value) = answer.as_ref().and_then(reply_value) {
             changed += apply(&get_path, &value, whos.get(&get_path).unwrap_or(&tap));
         }
@@ -716,6 +717,23 @@ impl Plugin for ParameterService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A module that fails in its GET does not end the reader of the parameters.
+    #[test]
+    fn a_module_that_fails_does_not_end_the_reader() {
+        struct Failing;
+        impl Plugin for Failing {
+            fn name(&self) -> &'static str {
+                "failing"
+            }
+            fn get(&self, path: &str, _: &str) -> Option<RouteResult> {
+                (path == "/api/failing").then(|| panic!("on purpose"))
+            }
+        }
+        crate::register(&Failing);
+        declare(vec![Parameter::boolean("failing", "failing/one", "ONE").read("/api/failing", "/one")]);
+        assert_eq!(read(Some(&BTreeSet::from(["/api/failing".to_string()])), &BTreeMap::new()), 0);
+    }
 
     #[test]
     fn a_parameter_goes_through_json() {
