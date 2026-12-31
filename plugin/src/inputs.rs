@@ -10,7 +10,10 @@
 //!
 //! - a flow or port that a device of a plugin reads (`Device::reads`); its level is that of the signal map
 //!   (GET /api/graph), else it is only `connected`, with no level;
-//! - the controllers connected to a device (`controllers`, `consumers`, `clients` or `sessions` in `Device::extra`);
+//! - an input place of a device that nothing is connected to (`input_places` in `Device::extra`, the count of the
+//!   places that the device has): it reads `null`, so that an input is listed before a person connects it;
+//! - the controllers connected to a device (`controllers`, `consumers`, `clients`, `sessions` or `subscribers` in
+//!   `Device::extra`);
 //! - the source that a page view picked and measures (POST /api/inputs); it is `null` when no page reports.
 //!
 //! The list only grows (as the parameter registry does): an input that goes away reads `null`.
@@ -38,6 +41,10 @@ const STATES: [&str; 4] = ["null", "connected", "silent", "active"];
 const PRESENT: f64 = -60.0;
 /// The most reads of one device that are listed.
 const MOST_READS: usize = 16;
+/// The key of `Device::extra` that holds the count of the input places of a device, connected or not.
+pub const INPUT_PLACES: &str = "input_places";
+/// The keys of `Device::extra` that hold the count of the controllers connected to a device.
+const CONTROLLER_COUNTS: [&str; 5] = ["controllers", "consumers", "clients", "sessions", "subscribers"];
 /// How long a page's report holds.
 const REPORT_HOLDS: Duration = Duration::from_secs(10);
 /// How often the plugins are asked for their devices.
@@ -86,8 +93,12 @@ fn part(identifier: &str) -> String {
 /// The parts of a path are never digits only, so that a protocol keeps the inputs together with their module.
 fn inputs_of(device: &Device) -> Vec<(String, Connection)> {
     let identifier = part(&device.id);
-    let mut found: Vec<(String, Connection)> = device.reads.iter().take(MOST_READS).enumerate().map(|(place, read)| (format!("{identifier}-read-{}", place + 1), Connection::Read(read.clone()))).collect();
-    if let Some(count) = ["controllers", "consumers", "clients", "sessions"].iter().find_map(|key| device.extra.get(key).and_then(Value::as_u64)) {
+    // the places that the device says it has, and at least one for each flow that it reads
+    let places = device.extra.get(INPUT_PLACES).and_then(Value::as_u64).map_or(0, |count| count as usize).max(device.reads.len()).min(MOST_READS);
+    let mut found: Vec<(String, Connection)> = (0..places)
+        .map(|place| (format!("{identifier}-read-{}", place + 1), device.reads.get(place).map_or(Connection::Nothing, |read| Connection::Read(read.clone()))))
+        .collect();
+    if let Some(count) = CONTROLLER_COUNTS.iter().find_map(|key| device.extra.get(key).and_then(Value::as_u64)) {
         found.push((format!("{identifier}-controllers"), if count == 0 { Connection::Nothing } else { Connection::Controllers(count) }));
     }
     found
@@ -254,6 +265,22 @@ mod tests {
         assert!(declared.iter().all(|parameter| parameter.set.is_none()));
         // the same devices again declare nothing
         assert!(take(&mut held, vec![("receivers", vec![device(&["flow-a"], Value::Null)])]).is_empty());
+    }
+
+    #[test]
+    fn an_input_place_with_nothing_connected_is_listed_and_reads_null() {
+        let mut held = Held::default();
+        let declared = take(&mut held, vec![("matrix", vec![device(&[], json!({"input_places": 1}))]), ("is07", vec![device(&[], json!({"subscribers": 2}))])]);
+        assert_eq!(declared[0].path, "inputs/matrix/rx_1-read-1/source");
+        assert_eq!(declared.len(), 6);
+        let answer = answer(&held, &[], Instant::now());
+        assert_eq!(answer["matrix"]["rx_1-read-1"], json!({"source": null, "state": "null", "level_db": null}));
+        assert_eq!(answer["is07"]["rx_1-controllers"]["source"], "2 connected");
+        // the same place, now connected: nothing new is declared, and it reads the flow
+        assert!(take(&mut held, vec![("matrix", vec![device(&["flow-a"], json!({"input_places": 1}))])]).is_empty());
+        assert_eq!(held.inputs[&("matrix", "rx_1-read-1".to_string())], Connection::Read("flow-a".into()));
+        // a device never has fewer places than the flows that it reads
+        assert_eq!(inputs_of(&device(&["flow-a", "flow-b"], json!({"input_places": 1}))).len(), 2);
     }
 
     #[test]
