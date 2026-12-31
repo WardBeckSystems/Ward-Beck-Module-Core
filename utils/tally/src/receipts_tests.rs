@@ -132,6 +132,9 @@ fn a_lost_receiver_stays_until_it_answers_or_is_removed_and_a_leaver_goes() {
     assert_eq!(book.faults(200.3)[0]["lost"], true);
     let list = book.publish(200.3);
     assert_eq!((published(&list, &receiver_path(LAMP, "lamp-2")), published(&list, &whole_path(LAMP))), (Some(false), Some(false)));
+    // Declared again by its owner, it is still lost: only its own answer brings it back.
+    book.set_receivers("lamps", &[receiver("lamp-1", Proof::Shown, &[LAMP]), receiver("lamp-2", Proof::Shown, &[LAMP])], &HashMap::new(), 200.35);
+    assert_eq!(book.state(LAMP, 200.35), "not_received");
     // It comes back with a good receipt.
     assert!(book.confirm(&receipt("lamp-2", "red", None), 200.4));
     assert_eq!(book.state(LAMP, 200.4), "received");
@@ -210,6 +213,7 @@ fn the_store_tells_the_book_and_the_receipts_are_tallies() {
     assert_eq!((base_path(&whole_path(path)), base_path(&receiver_path(path, "lamp")), base_path(path)), (Some(path), Some(path), None));
     assert_eq!(receipts(Some(&whole_path(path)))["tallies"].as_array().unwrap().len(), 0, "a receipt has no receivers");
     assert_eq!(call("receivers_of", &json!("receipts-test"))[0]["paths"], json!([path]));
+    assert_eq!(call("confirm_many", &json!([{"path": path, "receiver": "receipts-test-lamp", "value": "red"}, {"path": path, "receiver": "nobody", "value": "red"}])), json!(1));
     assert_eq!(call("lost", &json!("receipts-test-lamp")), json!(true));
     assert_eq!(crate::value(&whole_path(path)), Some(json!(false)));
     assert_eq!(call("remove", &json!("receipts-test-lamp")), json!(true));

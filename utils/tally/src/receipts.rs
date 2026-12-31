@@ -177,7 +177,7 @@ struct Held {
     owner: String,
     label: String,
     can: Proof,
-    /// It vanished: everything that it follows is not received, until it answers or is declared again.
+    /// It vanished: everything that it follows is not received, until it answers.
     lost: bool,
     answers: BTreeMap<String, Answer>,
 }
@@ -264,7 +264,8 @@ impl Book {
         }
         let paths = allowed_paths(receiver);
         let held = self.receivers.entry(receiver.name.clone()).or_insert_with(|| Held { owner: owner.to_string(), label: String::new(), can: receiver.can, lost: false, answers: BTreeMap::new() });
-        (held.label, held.can, held.lost) = (receiver.label.clone(), receiver.can, false);
+        // A lost receiver that is declared again stays lost: only an answer of its own brings it back.
+        (held.label, held.can) = (receiver.label.clone(), receiver.can);
         held.answers.retain(|path, _| paths.contains(path));
         for path in paths {
             if held.answers.contains_key(&path) {
@@ -531,8 +532,25 @@ pub fn confirm(receipt: &Receipt) -> bool {
     good
 }
 
-/// Marks a receiver as lost: it vanished without leaving. It stays, not received, until it answers, is declared
-/// again or is removed.
+/// Takes several receipts in one call. Gives the number that counted. Their receipt tallies are set at once.
+///
+/// Why: the lamps answer for all their tallies a few times a second; between processes that is one call.
+pub fn confirm_many(list: &[Receipt]) -> usize {
+    if let Some(answer) = remote("confirm_many", Value::Array(list.iter().map(Receipt::json).collect())) {
+        return answer.as_u64().unwrap_or(0) as usize;
+    }
+    let now = wbs_common::now_seconds();
+    let counted = {
+        let mut book = book();
+        list.iter().filter(|receipt| book.confirm(receipt, now)).count()
+    };
+    if counted > 0 {
+        settle(now);
+    }
+    counted
+}
+
+/// Marks a receiver as lost: it vanished without leaving. It stays, not received, until it answers or is removed.
 pub fn lost(receiver: &str) -> bool {
     if let Some(answer) = remote("lost", json!(receiver)) {
         return answer.as_bool().unwrap_or(false);
@@ -616,6 +634,7 @@ pub fn call(method: &str, arguments: &Value) -> Value {
             json!(set_receivers(arguments["owner"].as_str().unwrap_or(""), &receivers))
         }
         "confirm" => json!(Receipt::from_json(arguments).is_some_and(|receipt| confirm(&receipt))),
+        "confirm_many" => json!(confirm_many(&arguments.as_array().map(|list| list.iter().filter_map(Receipt::from_json).collect::<Vec<_>>()).unwrap_or_default())),
         "lost" => json!(lost(arguments.as_str().unwrap_or(""))),
         "remove" => json!(remove(arguments.as_str().unwrap_or(""))),
         "receipts" => receipts(arguments["path"].as_str()),
