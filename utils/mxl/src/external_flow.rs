@@ -22,7 +22,25 @@ pub struct ExternalFlow {
     pub folder: std::path::PathBuf,
 }
 
+/// The sample rates that a flow of another writer can have, in hertz.
+const RATES: std::ops::RangeInclusive<u32> = 8_000..=768_000;
+/// The greatest channel count of a flow of another writer.
+const MOST_CHANNELS: usize = 1024;
+/// The greatest ring of a flow of another writer, in seconds.
+const MOST_SECONDS: usize = 120;
+
 impl ExternalFlow {
+    /// Gives the flow back when its rate, channel count and ring length are ones that audio can have, else None.
+    ///
+    /// Why: the three numbers come from a file that another program wrote. The modules make their own rings, delay lines
+    /// and buffers from them: a rate of 0 or a count of thousands of millions stops a module or the whole Tap.
+    pub fn usable(self) -> Option<ExternalFlow> {
+        let fits = RATES.contains(&self.sample_rate)
+            && (1..=MOST_CHANNELS).contains(&self.channel_count)
+            && (1..=self.sample_rate as usize * MOST_SECONDS).contains(&self.buffer_length);
+        fits.then_some(self)
+    }
+
     /// Opens a Ward-Beck ring that another process writes (ring.header + ring.data in `dir`). Gives None when the
     /// folder has no ring.header with the MXL1 magic or the ring is empty.
     ///
@@ -35,7 +53,7 @@ impl ExternalFlow {
         if header.magic != HEADER_MAGIC || header.buffer_length == 0 {
             return None;
         }
-        Some(ExternalFlow {
+        ExternalFlow {
             flow_id: flow_id.to_string(),
             label: label.to_string(),
             domain_id: domain_id.to_string(),
@@ -44,7 +62,8 @@ impl ExternalFlow {
             quantum: (header.quantum as usize).clamp(1, 48000),
             buffer_length: header.buffer_length as usize,
             folder,
-        })
+        }
+        .usable()
     }
 
     /// Gives the facts of a listed, unborn flow of another process (its flow_def.json with `"unborn": true`, no ring
@@ -58,17 +77,17 @@ impl ExternalFlow {
             return None;
         }
         let number_of = |key: &str| definition.get(key).and_then(Value::as_u64);
-        Some(ExternalFlow {
+        ExternalFlow {
             flow_id: flow_id.to_string(),
             label: definition.get("label").and_then(Value::as_str).unwrap_or(flow_id).to_string(),
             domain_id: domain_id.to_string(),
             channel_count: number_of("channel_count").unwrap_or(1).max(1) as usize,
-            sample_rate: number_of("sample_rate").unwrap_or(48000) as u32,
+            sample_rate: u32::try_from(number_of("sample_rate").unwrap_or(48000)).ok()?,
             quantum: number_of("quantum").unwrap_or(256).clamp(1, 48000) as usize,
             buffer_length: number_of("buffer_length").unwrap_or(0) as usize,
             folder,
-        })
-        .filter(|flow| flow.buffer_length > 0)
+        }
+        .usable()
     }
 
     /// Gives true while the folder has the flow's flow_def.json (born or a listing). Why: a cache keeps a listed, unborn
@@ -197,6 +216,17 @@ mod tests {
         let planar = external.read_planar(0, 120);
         assert!(planar[0].iter().all(|&sample| sample == 0.25) && planar[1].iter().all(|&sample| sample == -0.5));
         assert!(ExternalFlow::native("x", "x", "dom", base.join("none")).is_none());
+        // A header with a shape that audio cannot have is no flow: rate at byte 44, channels at 48, length at 52.
+        let folder = std::path::PathBuf::from(flow.flow_folder());
+        let good = fs::read(folder.join("ring.header")).unwrap();
+        for (offset, number) in [(48, 0x7fff_ffff), (44, 0), (44, 100), (44, u32::MAX), (52, 0), (52, u32::MAX)] {
+            let mut changed = good.clone();
+            changed[offset..offset + 4].copy_from_slice(&number.to_le_bytes());
+            fs::write(folder.join("ring.header"), changed).unwrap();
+            assert!(ExternalFlow::native("wbs-flow-rack", "RACK", "dom", folder.clone()).is_none(), "{number} at byte {offset}");
+        }
+        let listed = |rate: u64| ExternalFlow::unborn("x", &serde_json::json!({"unborn": true, "sample_rate": rate, "buffer_length": 4800}), "dom", folder.clone());
+        assert!(listed(48_000).is_some() && listed(100).is_none() && listed((1 << 32) + 48_000).is_none());
         let _ = fs::remove_dir_all(&base);
     }
 
