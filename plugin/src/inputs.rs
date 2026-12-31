@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 /// The owner of the inputs that are no module's own.
 const SHARED: &str = "inputs";
 /// The views of the page that measure a source of their own (their names in the page's footer keys).
-pub const VIEWS: [&str; 5] = ["loudness", "analyzer", "data", "dtmf", "timeframe"];
+pub const VIEWS: [&str; 3] = ["loudness", "analyzer", "data"];
 /// What an input can be. `null`: nothing is connected.
 const STATES: [&str; 4] = ["null", "connected", "silent", "active"];
 /// A peak above this, in decibels of full scale, is signal.
@@ -278,8 +278,8 @@ mod tests {
     fn the_registry_reads_the_inputs_of_the_views() {
         InputService.start();
         params::refresh(None);
-        assert_eq!(params::value("inputs/views/dtmf/state"), json!("null"));
-        assert_eq!(params::value("inputs/views/dtmf/level_db"), Value::Null);
+        assert_eq!(params::value("inputs/views/data/state"), json!("null"));
+        assert_eq!(params::value("inputs/views/data/level_db"), Value::Null);
     }
 
     #[test]
