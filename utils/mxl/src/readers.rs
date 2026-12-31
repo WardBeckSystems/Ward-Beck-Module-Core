@@ -23,7 +23,7 @@ pub(crate) const READ_STAMP: &str = "read.stamp";
 const MARK_EVERY: Duration = Duration::from_secs(1);
 
 /// The mark of one reader of one flow folder.
-pub(crate) struct ReaderMark {
+pub struct ReaderMark {
     path: Arc<Path>,
     /// The milliseconds after `started` of the last mark, plus one (0: no mark yet).
     marked: AtomicU64,
@@ -50,7 +50,7 @@ impl ReaderMark {
     }
 
     /// Marks that this reader reads now. It does not allocate, and on an audio thread it opens no file (keeper.rs).
-    pub(crate) fn mark(&self) {
+    pub fn mark(&self) {
         if facts_only_now() {
             return;
         }

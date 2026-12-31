@@ -20,15 +20,27 @@ pub static REGISTERED: Mutex<Vec<Arc<MxlFlow>>> = Mutex::new(Vec::new());
 /// Why: a rack module's output must show in the router and the meters like an engine flow.
 pub fn register_flow(flow: Arc<MxlFlow>) {
     let mut registered = REGISTERED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    registered.retain(|registered_flow| registered_flow.flow_id != flow.flow_id);
+    take_off(&mut registered, &flow.flow_id);
+    flow.unregistered.store(false, Ordering::Release);
     registered.push(flow);
+}
+
+/// Takes the flow `flow_id` off the list and tells its readers (`MxlFlow::is_let_go`).
+fn take_off(registered: &mut Vec<Arc<MxlFlow>>, flow_id: &str) {
+    registered.retain(|registered_flow| {
+        let stays = registered_flow.flow_id != flow_id;
+        if !stays {
+            registered_flow.unregistered.store(true, Ordering::Release);
+        }
+        stays
+    });
 }
 
 /// Removes a registered flow (its writer stopped). The caller closes the flow.
 ///
 /// Why: a stopped module output must go out of the lists.
 pub fn unregister_flow(flow_id: &str) {
-    REGISTERED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).retain(|registered_flow| registered_flow.flow_id != flow_id);
+    take_off(&mut REGISTERED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), flow_id);
 }
 
 /// Gives a copy of the list of registered flows. Why: the engine and `Home` add them to their lists.
@@ -107,5 +119,33 @@ impl Home {
     /// Gives the scan of all domains (null when there is no finder). Why: see `Locate::scan_all_domains`.
     pub fn scan_all_domains(&self) -> Value {
         LOCATE.get().map(|locate| locate.scan_all_domains()).unwrap_or(Value::Null)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A flow made again under its id, a flow taken off the list and a closed flow are let go; the one that is current
+    /// is not.
+    #[test]
+    fn a_flow_that_its_writer_let_go_says_so() {
+        let base = std::env::temp_dir().join(format!("wbs-mxl-home-{}", std::process::id()));
+        let make = || Arc::new(MxlFlow::new(&base.to_string_lossy(), "dom", "wbs-home-again", "AGAIN", 48000, 1, 4800, 256, "rack"));
+        let (first, second) = (make(), make());
+        register_flow(first.clone());
+        assert!(!first.is_let_go());
+        register_flow(first.clone());
+        assert!(!first.is_let_go(), "the same flow, registered again");
+        register_flow(second.clone());
+        assert_eq!((first.is_let_go(), second.is_let_go()), (true, false));
+        unregister_flow("wbs-home-again");
+        assert!(second.is_let_go());
+        register_flow(second.clone());
+        assert!(!second.is_let_go());
+        second.close();
+        assert!(second.is_let_go());
+        unregister_flow("wbs-home-again");
+        let _ = fs::remove_dir_all(&base);
     }
 }

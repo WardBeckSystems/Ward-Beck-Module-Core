@@ -67,6 +67,7 @@ pub use helpers::*;
 pub use home::*;
 pub use ids::*;
 pub use liveness::{write_marker, HeadWatch, WriteWatch};
+pub use readers::ReaderMark;
 pub use ringmap::RingMap;
 pub use view::{peak_fall, METER_STALL, SNAPSHOT_WINDOW};
 pub use sweep::{sweep_every_from_environment, sweep_idle_flows, sweep_idle_from_environment, sweep_line, Swept, SWEEP_EVERY, SWEEP_IDLE};
