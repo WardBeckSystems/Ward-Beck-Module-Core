@@ -11,10 +11,13 @@
 //! `"adapters": {"wlp2s0": {"policy": "full"}, "enp3s0": {"medium": "wireless"}}`
 //! - `policy`: `full` or `local_only`. It decides, for every medium.
 //! - `medium`: a name of `wbs_sys::Medium`, for an adapter that the system tells wrongly (a Wi-Fi bridge looks wired).
+//! - `budget`: the most that one module may send by the adapter each second, `{"packets": 1200, "bytes": 400000}`, or
+//!   `"none"` for no limit (budget.rs). A wireless adapter that a person opened has one by default.
 //!
 //! One thread looks at the adapters and at `tap.json` again each `LOOK_AGAIN`. The senders and the joins read what it
 //! found, so that no packet waits for a file. A sender follows a change; a listener joins only when it starts.
 
+use crate::budget::Budget;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
@@ -74,12 +77,17 @@ pub struct NetworkAdapter {
     pub medium_chosen: bool,
     /// tap.json names the policy
     pub policy_chosen: bool,
+    /// the most that one module may send by this adapter each second; None = no limit
+    pub send_budget: Option<Budget>,
+    /// tap.json names the budget
+    pub budget_chosen: bool,
 }
 
 impl NetworkAdapter {
     /// Makes an adapter with the default policy of its medium.
     pub fn new(index: u32, name: &str, medium: Medium, addresses: &[Ipv4Addr]) -> NetworkAdapter {
-        NetworkAdapter { name: name.into(), index, addresses: addresses.to_vec(), medium, policy: AdapterPolicy::default_of(medium), medium_chosen: false, policy_chosen: false }
+        let policy = AdapterPolicy::default_of(medium);
+        NetworkAdapter { name: name.into(), index, addresses: addresses.to_vec(), medium, policy, medium_chosen: false, policy_chosen: false, send_budget: Budget::default_of(medium, policy), budget_chosen: false }
     }
 
     /// Gives the reason of a refused join or send. Why: the faces and the log show one text.
@@ -94,6 +102,7 @@ impl NetworkAdapter {
             "name": self.name, "index": self.index, "addresses": self.addresses.iter().map(Ipv4Addr::to_string).collect::<Vec<_>>(),
             "medium": self.medium.name(), "medium_from": if self.medium_chosen { "tap.json" } else { "system" },
             "policy": self.policy.name(), "policy_from": if self.policy_chosen { "tap.json" } else { "default" },
+            "send_budget": self.send_budget.map(Budget::json), "send_budget_from": if self.budget_chosen { "tap.json" } else { "default" },
         })
     }
 }
@@ -103,6 +112,8 @@ impl NetworkAdapter {
 struct Choice {
     medium: Option<Medium>,
     policy: Option<AdapterPolicy>,
+    /// Some(None): a person chose no limit
+    budget: Option<Option<Budget>>,
 }
 
 /// Reads the choices of `"adapters"` in `tap.json`, and what is wrong with them. A wrong value is passed over, so the
@@ -122,9 +133,11 @@ fn read_choices(configuration: &Value) -> (BTreeMap<String, Choice>, Vec<String>
         .map(|(name, choice)| {
             let medium = choice["medium"].as_str().and_then(Medium::parse);
             let policy = choice["policy"].as_str().and_then(AdapterPolicy::parse);
+            let budget = Budget::parse(&choice["budget"]);
             read(name, "medium", &choice["medium"], medium.is_some());
             read(name, "policy", &choice["policy"], policy.is_some());
-            (name.clone(), Choice { medium, policy })
+            read(name, "budget", &choice["budget"], budget.is_some());
+            (name.clone(), Choice { medium, policy, budget })
         })
         .collect();
     (choices, faults)
@@ -140,6 +153,8 @@ fn apply(mut found: Vec<NetworkAdapter>, choices: &BTreeMap<String, Choice>) -> 
         }
         adapter.policy = choice.policy.unwrap_or(AdapterPolicy::default_of(adapter.medium));
         adapter.policy_chosen = choice.policy.is_some();
+        adapter.send_budget = choice.budget.unwrap_or(Budget::default_of(adapter.medium, adapter.policy));
+        adapter.budget_chosen = choice.budget.is_some();
     }
     found
 }
@@ -172,9 +187,13 @@ fn warnings_of(adapters: &[NetworkAdapter], sends: bool, configuration_file: &Pa
                     if adapter.policy_chosen { "set to local only" } else { adapter.medium.name() },
                     configuration_file.display()
                 )),
-                AdapterPolicy::Full if adapter.medium == Medium::Wireless && sends => {
-                    Some(format!("Network adapter {name} is wireless and tap.json opens it: multicast audio can fill the air for every device near it."))
-                }
+                AdapterPolicy::Full if adapter.medium == Medium::Wireless && sends => Some(format!(
+                    "Network adapter {name} is wireless and tap.json opens it: multicast audio can fill the air for every device near it. {}",
+                    match adapter.send_budget {
+                        Some(budget) => format!("Each module may send {} there; \"budget\" of the adapter in tap.json changes it.", budget.text()),
+                        None => "tap.json takes its send budget away.".to_string(),
+                    }
+                )),
                 AdapterPolicy::Full => None,
             }
         })
@@ -386,6 +405,35 @@ mod tests {
         assert_eq!(policies(json!({"adapters": {"lo": {"policy": "local_only"}}}))[0], "full", "the loopback has no choice");
     }
 
+    /// Gives the send budget of each adapter of the laptop with the choices of `configuration`.
+    fn budgets(configuration: Value) -> Vec<Option<Budget>> {
+        apply(laptop(), &read_choices(&configuration).0).iter().map(|adapter| adapter.send_budget).collect()
+    }
+
+    #[test]
+    fn only_an_opened_wireless_adapter_has_a_send_budget_by_default() {
+        assert_eq!(budgets(json!({})), [None; 5], "a local only adapter sends nothing, so it needs none");
+        let opened = json!({"adapters": {"wlp2s0": {"policy": "full"}}});
+        assert_eq!(budgets(opened), [None, None, Some(Budget::WIRELESS), None, None]);
+        let marked = json!({"adapters": {"enp1s0": {"medium": "wireless", "policy": "full"}}});
+        assert_eq!(budgets(marked)[1], Some(Budget::WIRELESS), "a wire that a person calls a radio");
+    }
+
+    #[test]
+    fn a_person_sets_or_removes_a_send_budget() {
+        let chosen = Budget { packets: 50, bytes: 20_000 };
+        let wired = json!({"adapters": {"enp1s0": {"budget": {"packets": 50, "bytes": 20000}}}});
+        assert_eq!(budgets(wired)[1], Some(chosen));
+        let free = json!({"adapters": {"wlp2s0": {"policy": "full", "budget": "none"}}});
+        assert_eq!(budgets(free)[2], None);
+        let wrong = json!({"adapters": {"wlp2s0": {"policy": "full", "budget": {"packets": "many"}}}});
+        assert_eq!(budgets(wrong.clone())[2], Some(Budget::WIRELESS), "a wrong budget leaves the default");
+        assert!(read_choices(&wrong).1[0].contains("wlp2s0.budget"));
+        let adapter = &apply(laptop(), &read_choices(&json!({"adapters": {"wlp2s0": {"policy": "full", "budget": {"packets": 50, "bytes": 20000}}}})).0)[2];
+        assert_eq!(adapter.json()["send_budget"], json!({"packets": 50, "bytes": 20000}));
+        assert_eq!(adapter.json()["send_budget_from"], "tap.json");
+    }
+
     #[test]
     fn a_wrong_choice_leaves_the_default_and_is_told() {
         let configuration = json!({"adapters": {"wlp2s0": {"policy": "loud", "medium": 7}, "enp1s0": "full"}});
@@ -409,6 +457,7 @@ mod tests {
         assert!(warnings_of(&unused, true, file).is_empty(), "a radio that is not in use says nothing");
         let opened = apply(laptop(), &read_choices(&json!({"adapters": {"wlp2s0": {"policy": "full"}}})).0);
         assert!(warnings_of(&opened, true, file)[0].contains("fill the air"));
+        assert!(warnings_of(&opened, true, file)[0].contains("1200 packets and 400000 bytes each second"), "{:?}", warnings_of(&opened, true, file));
         assert!(warnings_of(&opened, false, file).is_empty(), "a profile that sends nothing fills no air");
     }
 
