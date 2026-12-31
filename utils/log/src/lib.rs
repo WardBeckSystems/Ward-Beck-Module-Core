@@ -163,10 +163,26 @@ pub fn timestamp() -> String {
     )
 }
 
+/// The longest message of one line, in characters. Why: a remote device can answer with megabytes of text.
+const LONGEST_MESSAGE: usize = 4096;
+
+/// Gives a message as the text of one line: each control character is a space, and a very long message is cut.
+///
+/// Why: a message can hold a name or a reply from the network. A line break in it would make a line that looks like
+/// one of the Tap's own, and in a rack process a line can be the signal that the rack is ready.
+fn one_line(message: &str) -> String {
+    let mut characters = message.chars();
+    let mut line: String = characters.by_ref().take(LONGEST_MESSAGE).map(|character| if character.is_control() { ' ' } else { character }).collect();
+    if characters.next().is_some() {
+        line.push('…');
+    }
+    line
+}
+
 /// Writes one line: `2026-11-24T03:12:45.123Z WARN  [ptp] message`, to the console, the tail and the file.
 /// Why: this is the one write of the log.
 pub fn log(level: Level, area: &str, message: &str) {
-    let line = format!("{} {} [{area}] {message}", timestamp(), level.tag());
+    let line = format!("{} {} [{area}] {}", timestamp(), level.tag(), one_line(message));
     if level >= Level::Warn {
         eprintln!("{line}");
     } else {
@@ -345,6 +361,18 @@ pub fn command_failed(arguments: &[&str], code: i32, stderr: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A message with line breaks is one line of the log, and a very long one is cut.
+    #[test]
+    fn a_message_is_one_line() {
+        log(Level::Info, "test", "a name\nWBS-RACK-READY 1\r\u{1b}[2Jend");
+        let made: Vec<String> = sink().lock().unwrap().tail.iter().map(|(_, line)| line.clone()).filter(|line| line.contains("a name")).collect();
+        assert_eq!(made.len(), 1);
+        assert!(made[0].ends_with("[test] a name WBS-RACK-READY 1  [2Jend"), "{}", made[0]);
+        log(Level::Info, "test", &"long ".repeat(100_000));
+        let longest = sink().lock().unwrap().tail.iter().map(|(_, line)| line.chars().count()).max().unwrap();
+        assert!(longest < 5_000, "{longest} characters");
+    }
 
     /// Both folders of Cargo are known, and no place of an installed or a built Tap is one (Tap #64).
     #[test]
