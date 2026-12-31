@@ -147,6 +147,36 @@ pub fn peer_allowed(peer: Option<IpAddr>, authorization: Option<&str>, policy: &
     is_loopback(peer) || policy.token.as_deref().zip(authorization).is_some_and(|(token, authorization)| gives_token(authorization, token))
 }
 
+/// Who sent a request, as far as the guard can tell. The Tap has one shared token and no users, so this is a place and
+/// a secret, never a person.
+///
+/// Why: a route that must not be open to everybody who passes the guard asks for it (the metadata tiers of the asset
+/// catalogue, WardBeckSystems/WBSps.ca-Site-building-tools#161).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Caller {
+    /// It did not come from a request to this route: a control protocol, a LOGIC program or another part of the Tap.
+    Inside,
+    /// Another computer. It gave the token, or no route would have been asked.
+    AnotherComputer,
+    /// A loopback address with no token, or a wrong one: a page in a browser here, a script, any program of any user.
+    ThisComputer,
+    /// A loopback address, and it gave the token although it does not need one.
+    ThisComputerWithToken,
+}
+
+/// Tells who sent a request from `peer` with this Authorization header. No address: `Inside`, the least that there is.
+///
+/// A proxy or a tunnel that ends on this computer has a loopback address too: the guard cannot tell it from a program here.
+pub fn caller_of(peer: Option<IpAddr>, authorization: Option<&str>, policy: &Policy) -> Caller {
+    let has_token = policy.token.as_deref().zip(authorization).is_some_and(|(token, authorization)| gives_token(authorization, token));
+    match (peer, is_loopback(peer), has_token) {
+        (None, _, _) => Caller::Inside,
+        (_, true, true) => Caller::ThisComputerWithToken,
+        (_, true, false) => Caller::ThisComputer,
+        (_, false, _) => Caller::AnotherComputer,
+    }
+}
+
 /// Tells if a caller on another machine names this machine by a loopback name in `host` (the Host header). A name that
 /// `WBS_ALLOW_HOSTS` lists is allowed: a bridge-network container sees the Docker gateway as the peer while the browser
 /// of the same computer says 127.0.0.1.
@@ -563,6 +593,25 @@ mod tests {
         let bridge = Policy { hosts: vec!["127.0.0.1".into()], ..default_policy() };
         assert!(!borrowed_loopback_name(elsewhere, Some("127.0.0.1:8467"), &bridge));
         assert!(borrowed_loopback_name(elsewhere, Some("localhost:8467"), &bridge));
+    }
+
+    /// The token makes a difference on this computer too, and only the right one, and only when there is one.
+    #[test]
+    fn a_caller_is_a_place_and_a_secret() {
+        let with_token = Policy { token: Some("secret".into()), ..default_policy() };
+        let (here, elsewhere) = (Some("127.0.0.1".parse().unwrap()), Some("192.0.2.7".parse().unwrap()));
+        for (peer, authorization, policy, caller) in [
+            (here, None, &with_token, Caller::ThisComputer),
+            (here, Some("Bearer wrong"), &with_token, Caller::ThisComputer),
+            (here, Some("Bearer secret"), &with_token, Caller::ThisComputerWithToken),
+            (Some("::ffff:127.0.0.1".parse().unwrap()), Some("Bearer secret"), &with_token, Caller::ThisComputerWithToken),
+            (here, Some("Bearer secret"), &default_policy(), Caller::ThisComputer),
+            (here, Some("Bearer "), &default_policy(), Caller::ThisComputer),
+            (elsewhere, Some("Bearer secret"), &with_token, Caller::AnotherComputer),
+            (None, Some("Bearer secret"), &with_token, Caller::Inside),
+        ] {
+            assert_eq!(caller_of(peer, authorization, policy), caller, "{peer:?} {authorization:?}");
+        }
     }
 
     #[test]

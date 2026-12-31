@@ -57,10 +57,14 @@ pub struct Noise {
 
 impl Noise {
     /// Makes and registers the born flow `identifier`, named "NAME identifier". Its writer sets its own place.
+    ///
+    /// The rings are in the folder of this test program (`wbs_log::test_folder`), not in the one that WBS_SHM_BASE names:
+    /// two test programs can share that one, and the flows have the same names in both.
     pub fn new(identifier: &str, channels: usize, gain: f64) -> Noise {
+        std::env::remove_var("WBS_SHM_BASE");
         let home = engine();
         let folder = home.shared_memory_base_folder();
-        assert!(!folder.starts_with("/dev/shm"), "never the rings of a running Audio Tap: set WBS_SHM_BASE");
+        assert!(!folder.starts_with("/dev/shm"), "never the rings of a running Audio Tap");
         let flow = Arc::new(MxlFlow::new(&folder, &home.domain_id(), identifier, &format!("NAME {identifier}"), RATE, channels, RATE as usize * 10, 256, "rack"));
         flow.birth();
         flow.set_clock_locked(false);
@@ -204,8 +208,6 @@ mod tests {
     /// One sample that differs, or the same samples at another place, give another digest.
     #[test]
     fn a_recording_sees_one_changed_sample() {
-        let folder = std::env::temp_dir().join(format!("wbs-pass-proof-{}", std::process::id()));
-        std::env::set_var("WBS_SHM_BASE", &folder);
         let run = |name: &str, changed: f64, place: u64| {
             let noise = Noise::new(name, 1, 0.5);
             let mut recording = Recording::new(name);
@@ -221,6 +223,5 @@ mod tests {
         assert_eq!(plain, run("proof", 0.0, 96));
         assert_ne!(plain, run("proof", 1e-6, 96));
         assert_ne!(plain, run("proof", 0.0, 192));
-        let _ = std::fs::remove_dir_all(&folder);
     }
 }

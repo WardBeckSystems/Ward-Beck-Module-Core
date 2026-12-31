@@ -741,6 +741,7 @@ mod tests {
         for (variable, path) in [("WBS_CONFIG", configuration_path()), ("WBS_LOG_FILE", wbs_log::log_path()), ("WBS_SHM_BASE", crate::shared_memory_base().into())] {
             assert!(std::env::var_os(variable).is_some() || path.starts_with(&folder), "{variable}: {}", path.display());
         }
+        assert!(crate::site::data_folder().starts_with(&folder));
     }
 
     #[test]
