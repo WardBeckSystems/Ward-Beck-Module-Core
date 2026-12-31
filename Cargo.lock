@@ -1339,6 +1339,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-wave"
+version = "26.12.22"
+
+[[package]]
 name = "web-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
