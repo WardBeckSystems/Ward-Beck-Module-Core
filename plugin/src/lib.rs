@@ -28,6 +28,7 @@ pub mod reply;
 pub mod rewindle;
 pub mod services;
 pub mod shape;
+pub mod two_presses;
 mod undo;
 
 pub use registry::{boot_all, catalogue, check_all, drop_builtins, plugins, quiet_post, register, route_egress, route_get, route_post, route_post_bytes, start_all};

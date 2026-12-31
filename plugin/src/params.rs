@@ -18,14 +18,17 @@
 //! - where to read it (a GET path and a JSON (JavaScript Object Notation) pointer into its answer),
 //! - how to set it (a POST path and a body template, `$v` is the value as JSON),
 //! - `on_air` (it can take signal off air: LOGIC needs ARM to drive it),
-//! - `without_undo` (a listen key or a clear key: its changes are not in the change log).
+//! - `without_undo` (a listen key or a clear key: its changes are not in the change log),
+//! - `two_presses` (the row of the table of two_presses.rs: a page asks for a second press while ON AIR),
+//! - `own_tally` (its module sets its tally itself, at once; IS-07 writes the registry value only when the tally is quiet).
 //!
 //! The registry reads the values itself (no page is necessary). It reads each GET path one time for each tick
 //! (250 milliseconds while someone looks, else 2 seconds). It reads at once after a POST to a path that sets a parameter.
 //!
 //!   GET  /api/params[?since=rev][&module=name]  {rev, since, count, modules, "params": [{path, label, module, kind,
 //!                                               "min"?, "max"?, unit?, step?, options?, get?, set?, on_air,
-//!                                               momentary?, without_undo?, value, rev}]}
+//!                                               momentary?, without_undo?, two_presses?, own_tally?,
+//!                                               value, rev}]}
 //!                                               (?since: only the parameters whose value changed after rev)
 //!   POST /api/params  {path, value}             Sets the value through its POST (a number is clamped, an enum is
 //!                                               checked). {path} alone starts an action.
@@ -97,12 +100,16 @@ pub struct Parameter {
     pub momentary: bool,
     /// a listen key or a clear key: its changes are not in the change log, so no undo presses it again
     pub without_undo: bool,
+    /// the row of the table of what takes two presses while ON AIR (two_presses.rs); a page asks, the Tap never refuses
+    pub two_presses: Option<&'static str>,
+    /// its module sets the tally of this path itself, at once (`wbs_tally::set`), faster than the registry reads
+    pub own_tally: bool,
 }
 
 impl Parameter {
     /// Makes a parameter with no read, no write and not on air. Why: the public makers below call it.
     fn new(module: &'static str, path: impl Into<String>, label: impl Into<String>, kind: Kind) -> Parameter {
-        Parameter { path: path.into(), label: label.into(), module, kind, get: None, set: None, on_air: false, momentary: false, without_undo: false }
+        Parameter { path: path.into(), label: label.into(), module, kind, get: None, set: None, on_air: false, momentary: false, without_undo: false, two_presses: None, own_tally: false }
     }
     /// Makes a boolean parameter. Why: an on/off key.
     pub fn boolean(module: &'static str, path: impl Into<String>, label: impl Into<String>) -> Parameter {
@@ -149,6 +156,20 @@ impl Parameter {
     /// the moment, as a snapshot does not store it: an undo must never press it again.
     pub fn without_undo(mut self) -> Parameter {
         self.without_undo = true;
+        self
+    }
+    /// Names the row of the table of two presses (two_presses.rs) that this parameter belongs to. A name that the
+    /// table does not have gives no mark. Why: every page reads the same list of what is risky on air. `set` never
+    /// reads it: LOGIC and the control protocols act at once.
+    pub fn two_presses(mut self, row: &str) -> Parameter {
+        self.two_presses = crate::two_presses::row(row).map(|listed| listed.row);
+        self
+    }
+    /// Says that the module sets the tally of this path itself, at once. Why: the registry reads a value up to about
+    /// 0.4 seconds late, which is slow for a loudspeaker mute. IS-07 then writes the registry value only when the
+    /// tally was quiet for a second, so the two writers do not make the tally flick.
+    pub fn own_tally(mut self) -> Parameter {
+        self.own_tally = true;
         self
     }
 
@@ -236,6 +257,12 @@ impl Parameter {
         // The same for a parameter whose changes are not in the change log.
         if self.without_undo {
             description.insert("without_undo".into(), json!(true));
+        }
+        if let Some(row) = self.two_presses {
+            description.insert("two_presses".into(), json!(row));
+        }
+        if self.own_tally {
+            description.insert("own_tally".into(), json!(true));
         }
         description.insert("value".into(), value.clone());
         description.insert("rev".into(), json!(rev));
@@ -369,6 +396,8 @@ impl Parameter {
             on_air: json.get("on_air").and_then(Value::as_bool).unwrap_or(false),
             momentary: json.get("momentary").and_then(Value::as_bool).unwrap_or(false),
             without_undo: json.get("without_undo").and_then(Value::as_bool).unwrap_or(false),
+            two_presses: text_of("two_presses").and_then(crate::two_presses::row).map(|listed| listed.row),
+            own_tally: json.get("own_tally").and_then(Value::as_bool).unwrap_or(false),
         })
     }
 }
@@ -844,6 +873,10 @@ mod tests {
         assert!(Parameter::from_json(&described).unwrap().without_undo);
         let plain = find("wu/1/on").unwrap();
         assert!(plain.param.json(&plain.value, plain.rev).get("without_undo").is_none());
+        // The mark of a module that sets its own tally goes over in the same way.
+        let own = Parameter::boolean("wu", "wu/1/on_air", "WU 1 · ON AIR").read("/api/wu", "/on_air").own_tally();
+        assert!(Parameter::from_json(&own.json(&json!(false), 1)).unwrap().own_tally);
+        assert!(plain.param.json(&plain.value, plain.rev).get("own_tally").is_none());
     }
 
     #[test]
