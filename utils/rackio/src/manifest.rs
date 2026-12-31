@@ -137,12 +137,14 @@ pub fn anc_snapshot() -> Value {
 pub fn source_sdp(source: &MixSource) -> String {
     let channels = source.channels.max(1);
     let rate = if source.rate_hertz == 0 { 48_000 } else { source.rate_hertz };
+    // a line break in a name must not add a line to the description
+    let one_line = |text: &str| text.chars().filter(|character| !character.is_control()).collect::<String>();
     let session = source.flow.bytes().fold(0u64, |hash, byte| hash.wrapping_mul(31).wrapping_add(u64::from(byte)));
     [
         "v=0".to_string(),
         format!("o=- {session} {session} IN IP4 127.0.0.1"),
-        format!("s={}", if source.label.is_empty() { &source.flow } else { &source.label }),
-        format!("i=owner {}", source.owner),
+        format!("s={}", one_line(if source.label.is_empty() { &source.flow } else { &source.label })),
+        format!("i=owner {}", one_line(&source.owner)),
         "c=IN IP4 0.0.0.0".to_string(),
         "t=0 0".to_string(),
         "m=audio 0 RTP/AVP 97".to_string(),
@@ -150,7 +152,7 @@ pub fn source_sdp(source: &MixSource) -> String {
         "a=ptime:1".to_string(),
         "a=ts-refclk:ptp=IEEE1588-2008:traceable".to_string(),
         "a=mediaclk:direct=0".to_string(),
-        format!("a=x-wbs-mxl-flow:{}", source.flow),
+        format!("a=x-wbs-mxl-flow:{}", one_line(&source.flow)),
     ]
     .join("\r\n")
         + "\r\n"
@@ -180,6 +182,13 @@ mod tests {
 
     fn source(flow: &str) -> MixSource {
         MixSource { flow: flow.into(), label: "MIC".into(), owner: "M457".into(), view: "premix".into(), level_decibels: -6.0, channels: 2, rate_hertz: 48_000, pan: Some(-0.5), delay_samples: None }
+    }
+
+    #[test]
+    fn a_line_break_in_a_name_adds_no_line() {
+        let plain = source_sdp(&source("flow")).lines().count();
+        let broken = MixSource { label: "MIC\r\na=label".into(), owner: "M457\na=owner".into(), ..source("flow\r\na=flow") };
+        assert_eq!(source_sdp(&broken).lines().count(), plain);
     }
 
     #[test]

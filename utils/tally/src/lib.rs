@@ -146,10 +146,20 @@ pub fn listened() -> bool {
     !store.output_senders.is_empty() || wbs_common::now_seconds() - store.watched_at < 10.0
 }
 
+/// The most bytes of a label or a group, and of the text of a tally. Why: each subscriber and each GET repeats them.
+const LONGEST_LABEL: usize = 1024;
+const LONGEST_TEXT: usize = 4096;
+
+/// Gives the start of `text`, at most `most` bytes, cut between two characters.
+fn shortened(text: &str, most: usize) -> &str {
+    let end = (0..=most.min(text.len())).rev().find(|end| text.is_char_boundary(*end)).unwrap_or(0);
+    &text[..end]
+}
+
 /// Sets one tally (new or changed), and sends it at once to each subscriber. Gives true when it changed.
 ///
 /// Why: the face's lamps, Signal Presence and the parameters all come in through this function. It refuses an empty path, a path
-/// over 240 bytes, null, objects and lists.
+/// over 240 bytes, null, objects and lists, and cuts long texts (`LONGEST_LABEL`, `LONGEST_TEXT`).
 pub fn set(path: &str, label: &str, group: &str, value: Value, from: &'static str) -> bool {
     if let Some(remote) = REMOTE.get() {
         return (remote.set)(path, label, group, &value, from);
@@ -157,6 +167,11 @@ pub fn set(path: &str, label: &str, group: &str, value: Value, from: &'static st
     if path.is_empty() || path.len() > 240 || value.is_null() || value.is_object() || value.is_array() {
         return false;
     }
+    let (label, group) = (shortened(label, LONGEST_LABEL), shortened(group, LONGEST_LABEL));
+    let value = match value {
+        Value::String(text) => Value::String(shortened(&text, LONGEST_TEXT).into()),
+        other => other,
+    };
     let now = wbs_common::now_seconds();
     let mut store = state().lock().unwrap();
     let same = store.tallies.get(path).is_some_and(|tally| tally.value == value && tally.label == label);
@@ -310,6 +325,17 @@ mod tests {
         assert!(set("t/ON", "T ON", "T", json!(false), "xtm"));
         let store = state().lock().unwrap();
         assert_eq!(store.events.iter().filter(|event| event.path == "t/ON").count(), 2);
+    }
+
+    #[test]
+    fn long_texts_are_cut() {
+        let long = "é".repeat(5000);
+        assert!(set("t/long", &long, &long, json!(long), "xtm"));
+        assert!(!set("t/long", &long, &long, json!(long), "xtm"), "the same again is no change");
+        let store = state().lock().unwrap();
+        let tally = &store.tallies["t/long"];
+        assert_eq!((tally.label.len(), tally.group.len(), tally.value.as_str().unwrap().len()), (LONGEST_LABEL, LONGEST_LABEL, LONGEST_TEXT));
+        assert_eq!(shortened("aé", 2), "a");
     }
 
     #[test]

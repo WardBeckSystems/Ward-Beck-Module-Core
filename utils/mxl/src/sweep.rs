@@ -69,14 +69,28 @@ fn every_from_text(value: Option<&str>) -> Duration {
 /// None when the sweep removed the file meanwhile (the open file is no longer the one at `path`).
 ///
 /// Why: a holder keeps this file as long as it maps the ring, and the sweep removes only a flow it can lock alone.
-/// The wait is for a sweep that holds the lock: a few unlinks, and only of a flow idle for a day.
+/// The wait is for a sweep that holds the lock: a few unlinks, and only of a flow idle for a day. It has an end: any
+/// program of the user can lock the file and keep it, and the reader of the flow must not wait for that.
 /// Unix only: a Windows lock is mandatory (it would refuse the writer's own header write), and Windows refuses to
 /// delete a mapped file anyway, so there the sweep does nothing.
 pub(crate) fn hold(file: File, path: &Path) -> Option<File> {
     #[cfg(unix)]
-    file.lock_shared().ok()?;
+    if !(0..LOCK_TRIES).any(|attempt| {
+        if attempt > 0 {
+            std::thread::sleep(LOCK_PAUSE);
+        }
+        file.try_lock_shared().is_ok()
+    }) {
+        return None;
+    }
     same_file(&file, path).then_some(file)
 }
+
+/// How often `hold` tries the lock, and the pause between two tries: a tenth of a second in all.
+#[cfg(unix)]
+const LOCK_TRIES: usize = 20;
+#[cfg(unix)]
+const LOCK_PAUSE: Duration = Duration::from_millis(5);
 
 /// Opens (makes) ring.header at `path` and holds it (`hold`). Tries again when the sweep removed it meanwhile.
 /// Why: the writer holds the header before it writes the flow's files (files.rs `FlowFiles::create`).
@@ -254,7 +268,7 @@ pub fn sweep_line(seconds: &Swept, idle: Duration) -> String {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+mod lock_tests {
     use super::*;
 
     fn base(name: &str) -> std::path::PathBuf {
@@ -426,5 +440,25 @@ mod tests {
                 header_file.set_modified(then).unwrap();
             }
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// A program that keeps the lock does not hold the reader for ever.
+    #[test]
+    fn a_lock_that_stays_is_not_waited_for() {
+        let path = std::env::temp_dir().join(format!("wbs-sweep-lock-{}", std::process::id()));
+        let keeper = File::create(&path).unwrap();
+        keeper.lock().unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let (file, header) = (File::open(&path).unwrap(), path.clone());
+        std::thread::spawn(move || sender.send(hold(file, &header).is_some()));
+        assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(false));
+        drop(keeper);
+        assert!(hold(File::open(&path).unwrap(), &path).is_some());
+        std::fs::remove_file(&path).unwrap();
     }
 }

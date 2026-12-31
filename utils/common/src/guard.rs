@@ -492,14 +492,28 @@ pub fn check(method: &str, origin: Option<&str>, host: Option<&str>, policy: &Po
     }
 }
 
+/// The longest text of a refusal that is kept, in characters, and the most texts kept. After that many, refusals of new
+/// callers are not logged.
+const LONGEST_REFUSAL: usize = 200;
+const MOST_REFUSALS: usize = 1000;
+
+/// Tells if `text` is new in `seen`, and keeps it. A full set takes no new text.
+///
+/// Why: a caller chooses the text (its origin, its host). One that sends a new one each time must not fill the memory
+/// or push the real lines out of the log.
+fn first_time(seen: &Mutex<HashSet<String>>, text: &str) -> bool {
+    let mut seen = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    seen.len() < MOST_REFUSALS && seen.insert(text.chars().take(LONGEST_REFUSAL).collect())
+}
+
 /// Logs a refusal, one time for each origin or host on each port (the callers end the path with " on the RPC port"…).
 /// Why: the user must see why a page cannot reach the Tap. A page that polls must not fill the log. One process can
 /// serve several ports (WBS_PROCESSES=one), and a refusal on the RPC port must not hide one on the Tap port.
 pub fn log_refusal(why: &str, method: &str, path: &str, ip: &str) {
     static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     let key = format!("{why} on {}", path.rsplit_once(" on the ").map_or("the Tap port", |(_, port)| port));
-    let first = SEEN.get_or_init(Default::default).lock().map(|mut seen| seen.insert(key)).unwrap_or(true);
-    if first {
+    if first_time(SEEN.get_or_init(Default::default), &key) {
+        let (why, path) = (why.chars().take(LONGEST_REFUSAL).collect::<String>(), path.chars().take(LONGEST_REFUSAL).collect::<String>());
         wbs_log::error("http", &format!("refused {method} {path} from {ip}: {why} is not a Ward-Beck page (WBS_ALLOW_ORIGINS / WBS_ALLOW_HOSTS to add one); further refusals for it are not logged"));
     }
 }
@@ -509,8 +523,7 @@ pub fn log_refusal(why: &str, method: &str, path: &str, ip: &str) {
 /// Why: the user must see why another machine cannot reach the Tap. A page that polls must not fill the log.
 pub fn log_peer_refusal(method: &str, path: &str, ip: &str) {
     static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    let first = SEEN.get_or_init(Default::default).lock().map(|mut seen| seen.insert(ip.to_string())).unwrap_or(true);
-    if first {
+    if first_time(SEEN.get_or_init(Default::default), ip) {
         let why = if policy().token.is_some() { "no token, or a wrong one" } else { "WBS_API_TOKEN is not set" };
         wbs_log::error("http", &format!("refused {method} {path} from {ip}: another machine, {why}; further refusals for it are not logged"));
     }
@@ -523,6 +536,17 @@ mod tests {
     /// The default policy: loopback bind, no extra origins or hosts.
     fn default_policy() -> Policy {
         Policy { bind: "127.0.0.1".into(), ..Default::default() }
+    }
+
+    /// A caller that sends a new, long origin each time fills neither the memory nor the log.
+    #[test]
+    fn refusals_are_kept_up_to_a_limit() {
+        let seen = Mutex::default();
+        assert!(first_time(&seen, "origin https://one.test"));
+        assert!(!first_time(&seen, "origin https://one.test"));
+        let logged = (0..5_000).filter(|number| first_time(&seen, &format!("origin {number} {}", "x".repeat(60_000)))).count();
+        assert_eq!(logged, MOST_REFUSALS - 1);
+        assert!(seen.lock().unwrap().iter().all(|text| text.chars().count() <= LONGEST_REFUSAL));
     }
 
     /// A loopback Host name is taken only from a loopback peer, unless WBS_ALLOW_HOSTS names it (security audit H7).

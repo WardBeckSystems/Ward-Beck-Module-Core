@@ -140,3 +140,44 @@ fn writers_that_make_one_flow_at_once_never_fault() {
     assert!(left.iter().all(|name| !name.to_string_lossy().starts_with("ring.data.new")), "no new file left: {left:?}");
     let _ = fs::remove_dir_all(&base);
 }
+
+/// A block longer than the ring keeps its newest frames and leaves the memory after the ring alone; a flow with no
+/// room takes nothing.
+#[test]
+fn a_block_longer_than_the_ring_keeps_its_newest_frames() {
+    let base = base("long");
+    let flow = MxlFlow::new(&base, "dom", "wbs-flow-long", "LONG", 48000, 2, 16, 16, "generator");
+    flow.set_clock_locked(false);
+    flow.birth();
+    let ramp: Vec<f64> = (0..40).map(|index| index as f64).collect();
+    write_planar(&flow, &[ramp.clone(), vec![-1.0; 40]]);
+    let head = flow.write_head();
+    let newest: Vec<f32> = (24..40).map(|index| index as f32).collect();
+    assert_eq!(flow.read_planar(head, 16)[0], newest);
+    assert_eq!(flow.read_planar(head, 16)[1], vec![-1.0; 16]);
+    flow.write_frames(&vec![0.5; 40], &ramp);
+    let head = flow.write_head();
+    assert_eq!(flow.read_planar(head, 16)[0], vec![0.5; 16], "channel 2 did not run into channel 1");
+    assert_eq!(flow.read_planar(head, 16)[1], newest);
+    let empty = MxlFlow::new(&base, "dom", "wbs-flow-empty", "EMPTY", 48000, 1, 0, 16, "generator");
+    write_planar(&empty, &[vec![0.5; 16]]);
+    let _ = fs::remove_dir_all(&base);
+}
+
+/// A channel that the flow does not have reads as silence, never as the memory after its ring.
+#[test]
+fn a_channel_that_is_not_there_reads_as_silence() {
+    let base = base("mono");
+    let flow = MxlFlow::new(&base, "dom", "wbs-flow-mono", "MONO", 48000, 1, 4096, 256, "generator");
+    flow.set_clock_locked(false);
+    flow.birth();
+    write_planar(&flow, &[vec![0.5; 64]]);
+    let slice = flow.get_samples(0, 8);
+    assert_eq!(slice["samples_ch0"][0], 0.5);
+    assert!(slice["samples_ch1"].as_array().unwrap().iter().all(|sample| sample.as_f64() == Some(0.0)));
+    let maps = flow.maps.read().unwrap();
+    // Far past the ring: with no check this read leaves the mapped memory.
+    assert_eq!(flow.read_channel(&maps, 1 << 20, 0, 8), vec![0.0; 8]);
+    drop(maps);
+    let _ = fs::remove_dir_all(&base);
+}

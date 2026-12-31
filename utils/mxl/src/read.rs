@@ -26,7 +26,8 @@ impl MxlFlow {
     pub fn read_channel_into(&self, maps: &Maps, channel: usize, start: usize, count: usize, out: &mut Vec<f32>) {
         out.clear();
         out.resize(count, 0.0);
-        if !self.is_born() {
+        // A channel that the flow does not have is silence: its place is past the end of the ring.
+        if !self.is_born() || channel >= self.channel_count {
             return;
         }
         let ring_length = self.buffer_length;

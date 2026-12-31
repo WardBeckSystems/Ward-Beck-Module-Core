@@ -55,6 +55,9 @@ pub mod site;
 /// Which Tap page the host has embedded ("xtm" or "built-in"): set by the host, shown by /api/status (Tap #14).
 pub mod tap_page;
 
+/// Which names are those of a secret: the one list for the journal, the log, the console file and the support zip.
+pub mod secret_name;
+
 /// Exit holds: the exit waits for the threads that owe the wire a last word (the end of the sACN streams, Tap #120).
 pub mod exit_hold;
 

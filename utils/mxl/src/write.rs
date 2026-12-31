@@ -31,7 +31,8 @@ impl MxlFlow {
             return;
         }
         self.ensure_open();
-        let frame_count = first_channel.len().min(second_channel.len());
+        let frames = self.newest_frames(first_channel.len().min(second_channel.len()));
+        let frame_count = frames.len();
         if frame_count == 0 {
             return;
         }
@@ -40,7 +41,7 @@ impl MxlFlow {
         let mut head = self.write_head.load(Ordering::Acquire);
         let ring_length = self.buffer_length;
         head = self.clock_head(&maps, head, frame_count);
-        let channels = [&first_channel[..frame_count], &second_channel[..frame_count]];
+        let channels = [&first_channel[frames.clone()], &second_channel[frames]];
         self.store_block(&maps, head, channels);
         // An unborn flow keeps no bins (no history).
         if self.is_born() {
@@ -60,7 +61,8 @@ impl MxlFlow {
             return;
         }
         self.ensure_open();
-        let frame_count = channels.iter().take(self.channel_count).map(|channel| channel.len()).min().unwrap_or(0);
+        let frames = self.newest_frames(channels.iter().take(self.channel_count).map(|channel| channel.len()).min().unwrap_or(0));
+        let frame_count = frames.len();
         if frame_count == 0 {
             return;
         }
@@ -72,14 +74,22 @@ impl MxlFlow {
         if let Some(slip) = self.clock.slip(head, frame_count, self.sample_rate, buffer_length) {
             head = slip.head;
         }
-        self.store_block(&maps, head, channels.iter().map(|channel| &channel[..frame_count]));
+        self.store_block(&maps, head, channels.iter().map(|channel| &channel[frames.clone()]));
 
         // An unborn flow keeps no bins (no history).
         if self.is_born() {
             let second_channel = channels.get(1).unwrap_or(&channels[0]);
-            self.views.keep_block(buffer_length, head, &channels[0][..frame_count], &second_channel[..frame_count]);
+            self.views.keep_block(buffer_length, head, &channels[0][frames.clone()], &second_channel[frames]);
         }
         self.commit_block(&maps, head, frame_count);
+    }
+
+    /// Gives the frames of a block of `frame_count` frames that the ring can hold: the newest ones.
+    ///
+    /// Why: a ring is as long as the rate of its source says, and a source with a very low rate makes a ring shorter
+    /// than one block. A longer block would run past the end of the ring into other memory.
+    fn newest_frames(&self, frame_count: usize) -> std::ops::Range<usize> {
+        frame_count.saturating_sub(self.buffer_length)..frame_count
     }
 
     /// Writes `values` (as Float32 LE) into channel `channel` at ring position `position`. The segment must not pass the ring end.
@@ -187,7 +197,8 @@ pub fn write_planar(flow: &MxlFlow, channels: &[Vec<f64>]) {
         return;
     }
     flow.ensure_open();
-    let frame_count = channels.iter().map(|channel| channel.len()).min().unwrap_or(0);
+    let frames = flow.newest_frames(channels.iter().map(|channel| channel.len()).min().unwrap_or(0));
+    let frame_count = frames.len();
     if frame_count == 0 || channels.is_empty() {
         return;
     }
@@ -196,10 +207,10 @@ pub fn write_planar(flow: &MxlFlow, channels: &[Vec<f64>]) {
     let ring_length = flow.buffer_length;
     let mut head = flow.write_head.load(Ordering::Acquire);
     head = flow.clock_head(&maps, head, frame_count);
-    flow.store_block(&maps, head, channels.iter().map(|channel| &channel[..frame_count]));
+    flow.store_block(&maps, head, channels.iter().map(|channel| &channel[frames.clone()]));
     if flow.is_born() {
         let second_channel = &channels[channels.len().min(2) - 1];
-        flow.views.keep_block(ring_length, head, &channels[0][..frame_count], &second_channel[..frame_count]);
+        flow.views.keep_block(ring_length, head, &channels[0][frames.clone()], &second_channel[frames]);
     }
     flow.commit_block(&maps, head, frame_count);
 }
@@ -212,6 +223,6 @@ pub fn write_planar(flow: &MxlFlow, channels: &[Vec<f64>]) {
 /// because each of their samples is a time of day.
 pub fn write_planar_at(flow: &MxlFlow, start: u64, channels: &[Vec<f64>]) {
     flow.ensure_open();
-    flow.write_head.store((start % flow.buffer_length as u64) as usize, Ordering::Release);
+    flow.write_head.store((start % flow.buffer_length.max(1) as u64) as usize, Ordering::Release);
     write_planar(flow, channels);
 }
