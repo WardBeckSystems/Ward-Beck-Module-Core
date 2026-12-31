@@ -24,6 +24,7 @@ apkaudio-ptp = { git = "https://github.com/LikeDotAudio/APK.plugin.clock.PTP", r
 # utilities
 wbs-log = { path = "utils/log" }
 wbs-samples = { path = "utils/samples" }
+wbs-wave = { path = "utils/wave" }
 wbs-sys = { path = "utils/sys" }
 wbs-common = { path = "utils/common" }
 wbs-values = { path = "utils/values" }
