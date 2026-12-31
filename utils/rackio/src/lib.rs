@@ -105,8 +105,8 @@ impl Reader {
         out
     }
     /// Reads like `read`, into `out` (one buffer for each channel, kept by the caller). It reads with no allocation
-    /// once the buffers have the capacity (an external flow too, while its ring is held). A sample that is not finite
-    /// reads as 0.0.
+    /// once the buffers have the capacity (an external flow too, while its ring is held). A sample that is not finite,
+    /// or is above `LARGEST_SAMPLE`, reads as 0.0.
     ///
     /// Why: the audio loops read every pass (docs/ELASTIC-DSP.md R4, Tap #17).
     pub fn read_into(&self, start: usize, count: usize, out: &mut Vec<Vec<f32>>) {
@@ -116,17 +116,22 @@ impl Reader {
             Reader::Own(flow) => flow.read_planar_into(start, count, out),
             Reader::Ext(flow) => flow.read_planar_into(start, count, out),
         }
-        silence_non_finite(out);
+        silence_impossible(out);
     }
 }
 
-/// Makes each sample that is not a number, or is infinite, silence.
+/// The largest sample that a module takes: 120 decibels above full scale. No audio comes near it, and a larger one
+/// becomes infinite inside an effect, in a gain or a square.
+pub const LARGEST_SAMPLE: f32 = 1_000_000.0;
+
+/// Makes each sample that is not a number, is infinite, or is above `LARGEST_SAMPLE`, silence.
 ///
 /// Why: a source of the network, a file or another program can hold such samples. One of them stays in the state of a
 /// filter, an envelope or a meter, and that module is then dead until it starts again.
-fn silence_non_finite(channels: &mut [Vec<f32>]) {
+fn silence_impossible(channels: &mut [Vec<f32>]) {
     for sample in channels.iter_mut().flatten() {
-        if !sample.is_finite() {
+        // Written so that a sample that is not a number is outside the range too.
+        if !(-LARGEST_SAMPLE..=LARGEST_SAMPLE).contains(sample) {
             *sample = 0.0;
         }
     }
@@ -223,19 +228,19 @@ pub fn peaks_of_double_samples(channels: &[Vec<f64>], held: &mut Vec<f32>) {
 mod tests {
     use super::*;
 
-    /// A sample that is not finite never reaches a module, by either read.
+    /// A sample that is not finite, or is far above any audio, never reaches a module, by either read.
     #[test]
     fn a_read_gives_finite_samples_only() {
         let base = std::env::temp_dir().join(format!("wbs-rackio-finite-{}", std::process::id()));
         let flow = wbs_mxl::MxlFlow::new(&base.to_string_lossy(), "dom", "wbs-flow-finite", "FINITE", 48000, 1, 4800, 256, "generator");
         flow.set_clock_locked(false);
         flow.birth();
-        flow.write_planar(&[vec![0.25, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.5]]);
+        flow.write_planar(&[vec![0.25, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.5, 3e38, -3e38, 100.0]]);
         let reader = Reader::Own(Arc::new(flow));
-        let expected = vec![vec![0.25, 0.0, 0.0, 0.0, -0.5]];
-        assert_eq!(reader.read(0, 5), expected);
+        let expected = vec![vec![0.25, 0.0, 0.0, 0.0, -0.5, 0.0, 0.0, 100.0]];
+        assert_eq!(reader.read(0, 8), expected);
         let mut out = Vec::new();
-        reader.read_into(0, 5, &mut out);
+        reader.read_into(0, 8, &mut out);
         assert_eq!(out, expected);
         let _ = std::fs::remove_dir_all(&base);
     }
