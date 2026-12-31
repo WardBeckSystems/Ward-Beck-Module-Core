@@ -171,8 +171,8 @@ impl MxlFlow {
     ///
     /// Why: the eye (the polar visualizer) draws the ring with it.
     pub fn get_waveform_bins(&self) -> Value {
-        let tai_now = current_tai_ns();
-        let ntp_seconds = util::now_f64();
+        let tai_now = current_tai_nanoseconds();
+        let ntp_seconds = util::now_seconds();
         let header = self.header();
         let bins = self.views.bins.lock().unwrap();
         let rounded = |values: &[f64]| json_number_list(&round_bins(values));
@@ -183,7 +183,7 @@ impl MxlFlow {
             "buffer_length": self.buffer_length,
             "duration_sec": json_number(self.buffer_length as f64 / self.sample_rate as f64),
             "write_head": header.write_head,
-            "write_seq": header.write_seq,
+            "write_seq": header.write_sequence,
             "tai_timestamp_ns": tai_now,
             "ntp_sec": json_number(ntp_seconds),
             "second_of_10": json_number(wbs_values::round_to_places(ntp_seconds % 10.0, 4)),
@@ -296,7 +296,7 @@ impl MxlFlow {
             "write_head": self.write_head(),
             "meter_head": meter_head,
             "phase": if self.channel_count == 2 { json_number(wbs_values::round_to_places(phase, 3)) } else { Value::Null },
-            "write_seq": self.write_seq(),
+            "write_seq": self.write_sequence(),
             "born": self.is_born(),
             "channels": channels,
         })
@@ -335,7 +335,7 @@ impl MxlFlow {
             "slice2": if is_wrapped { json!({"start": 0, "length": second_slice_length}) } else { Value::Null },
             "samples_ch0": to_list(&first_channel),
             "samples_ch1": to_list(&second_channel),
-            "tai_timestamp_ns": header.tai_timestamp_ns,
+            "tai_timestamp_ns": header.tai_timestamp_nanoseconds,
         })
     }
 

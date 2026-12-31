@@ -37,7 +37,7 @@ pub fn plugins() -> Vec<&'static dyn Plugin> {
 pub fn start_all() {
     for plugin in plugins() {
         plugin.start();
-        wbs_log::info("plugin", &format!("{} ready", plugin.name()));
+        wbs_log::information("plugin", &format!("{} ready", plugin.name()));
     }
 }
 

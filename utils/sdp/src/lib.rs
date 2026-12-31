@@ -23,7 +23,7 @@ pub mod files;
 mod rtsp;
 mod sap;
 pub use host::{host_name, mdns_host};
-pub use rtsp::{describe, pct_decode, percent_encode, rtsp_parts, rtsp_request, rtsp_response};
+pub use rtsp::{describe, percent_decode, percent_encode, rtsp_parts, rtsp_request, rtsp_response};
 pub use sap::{fnv, parse_sap, sap_packet};
 
 /// Puts the lines of an SDP in the line order that a Dante receiver accepts (RAV2SAP's "DoSDPSort").

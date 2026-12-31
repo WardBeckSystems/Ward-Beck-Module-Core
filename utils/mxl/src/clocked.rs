@@ -62,7 +62,7 @@ pub enum Burst {
 ///
 /// Why: the cursor and the flow's head use the same clock, so that a reader finds the samples at their time.
 pub fn media_now(rate: u32) -> u64 {
-    (crate::current_tai_ns() as u128 * rate as u128 / 1_000_000_000) as u64
+    (crate::current_tai_nanoseconds() as u128 * rate as u128 / 1_000_000_000) as u64
 }
 
 impl ClockedWriter {
@@ -123,12 +123,12 @@ impl ClockedWriter {
         if frame_count == 0 {
             return;
         }
-        let (slips, written_nanoseconds) = (self.slips, flow.header().tai_timestamp_ns);
+        let (slips, written_nanoseconds) = (self.slips, flow.header().tai_timestamp_nanoseconds);
         let at = self.place(now, frame_count, flow.sample_rate);
         write_planar_at(flow, at, channels);
         // The cursor's jump back to "now" counts on the flow, where the slips of each flow are read (XTM.WBSps.ca#280);
         // as for each writer, a start after a stop is no slip.
-        if self.slips > slips && crate::current_tai_ns().saturating_sub(written_nanoseconds) as f64 <= crate::DROPOUT_MAXIMUM_SECONDS * 1e9 {
+        if self.slips > slips && crate::current_tai_nanoseconds().saturating_sub(written_nanoseconds) as f64 <= crate::DROPOUT_MAXIMUM_SECONDS * 1e9 {
             flow.count_underrun();
         }
     }

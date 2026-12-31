@@ -60,7 +60,7 @@ pub fn unquote_plus(text: &str) -> String {
 
 /// Gives the first value of `key`, as urllib.parse.parse_qs(query) (keep_blank_values=False).
 /// Why: the routes read their query with it. A key with no value counts as absent.
-pub fn qs_first(query: &str, key: &str) -> Option<String> {
+pub fn query_value(query: &str, key: &str) -> Option<String> {
     for part in query.split('&') {
         let Some((part_key, part_value)) = part.split_once('=') else { continue };
         if part_value.is_empty() {
@@ -77,13 +77,13 @@ pub fn qs_first(query: &str, key: &str) -> Option<String> {
 ///
 /// Why: a reader asks a big answer for only the parts that it reads (XTM #42: /api/status, /api/aes67).
 pub fn query_list(query: &str, key: &str) -> Option<Vec<String>> {
-    qs_first(query, key).map(|value| value.split(',').map(|name| name.trim().to_string()).filter(|name| !name.is_empty()).collect())
+    query_value(query, key).map(|value| value.split(',').map(|name| name.trim().to_string()).filter(|name| !name.is_empty()).collect())
 }
 
 /// Gives the value of `key` read as a whole number, or `default`. Err for a value that is not a whole number.
 /// Why: the routes read numbers from the query.
-pub fn qs_int(query: &str, key: &str, default: i64) -> Result<i64, String> {
-    match qs_first(query, key) {
+pub fn query_integer(query: &str, key: &str, default: i64) -> Result<i64, String> {
+    match query_value(query, key) {
         Some(value) => value.trim().parse().map_err(|_| format!("{key} is not a whole number: {value}")),
         None => Ok(default),
     }
@@ -104,7 +104,7 @@ pub fn loads(body: &str) -> Result<Value, String> {
 
 /// Parses the body, which must be a JSON object. Else it gives an error.
 /// Why: most POST routes need an object.
-pub fn loads_obj(body: &str) -> Result<Map<String, Value>, String> {
+pub fn loads_object(body: &str) -> Result<Map<String, Value>, String> {
     match loads(body)? {
         Value::Object(object) => Ok(object),
         _ => Err("the body must be a JSON object".into()),
@@ -117,12 +117,12 @@ mod tests {
 
     #[test]
     fn query_parsing() {
-        assert_eq!(qs_first("bins=60&bins=70", "bins").as_deref(), Some("60"));
-        assert_eq!(qs_first("bins=&x=1", "bins"), None);
-        assert_eq!(qs_first("a=b%20c+d", "a").as_deref(), Some("b c d"));
-        assert_eq!(qs_first("flag", "flag"), None);
-        assert_eq!(qs_int("since=-5", "since", -1).unwrap(), -5);
-        assert!(qs_int("since=x", "since", -1).is_err());
+        assert_eq!(query_value("bins=60&bins=70", "bins").as_deref(), Some("60"));
+        assert_eq!(query_value("bins=&x=1", "bins"), None);
+        assert_eq!(query_value("a=b%20c+d", "a").as_deref(), Some("b c d"));
+        assert_eq!(query_value("flag", "flag"), None);
+        assert_eq!(query_integer("since=-5", "since", -1).unwrap(), -5);
+        assert!(query_integer("since=x", "since", -1).is_err());
     }
 
     #[test]

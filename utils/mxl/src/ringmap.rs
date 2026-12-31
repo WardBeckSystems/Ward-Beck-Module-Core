@@ -2,7 +2,7 @@
 //! `RingMap`: a reader's own map of a Ward-Beck ring that another process writes, read at the live edge.
 //!
 //! Why a separate file: reading another process's ring through shared memory (maps, the head word, the sweep's lock) is
-//! one job, apart from the writer (write.rs) and the file reads of `ExtFlow` (external_flow.rs). Users: apps/mxl readout.rs (the
+//! one job, apart from the writer (write.rs) and the file reads of `ExternalFlow` (external_flow.rs). Users: apps/mxl readout.rs (the
 //! levels and the PCM (Pulse-Code Modulation) of a flow of another process: the meters, the listen stream, every AES67 transmitter).
 //!
 //! Why: in a split Tap (WBS_PROCESSES=racks) the engine read such a flow as a copy of the whole ring, kept up to 5 s, so
@@ -132,7 +132,7 @@ impl RingMap {
 
     /// Gives the writer's last commit time (TAI (International Atomic Time) nanoseconds, bytes 24 … 31 of the header). Why: a reader sees a stopped writer.
     pub fn tai_nanoseconds(&self) -> u64 {
-        unpack_header(&self.header).tai_timestamp_ns
+        unpack_header(&self.header).tai_timestamp_nanoseconds
     }
 
     /// Appends `count` frames of channel `ch` from ring position `start` (on past the end of the ring to its start) as
@@ -201,7 +201,7 @@ mod tests {
         let flow = MxlFlow::new(&base.to_string_lossy(), "dom", "wbs-ringmap", "RING", 48000, 2, 48000, 256, "generator");
         flow.set_clock_locked(false);
         flow.birth();
-        let map = RingMap::open(Path::new(&flow.flow_dir())).expect("born ring");
+        let map = RingMap::open(Path::new(&flow.flow_folder())).expect("born ring");
         assert_eq!((map.channel_count, map.buffer_length, map.sample_rate), (2, 48000, 48000));
         write_planar(&flow, &[vec![0.1; 4800], vec![-0.2; 4800]]);
         assert_eq!(map.head(), 4800);
@@ -212,7 +212,7 @@ mod tests {
         let mut raw = Vec::new();
         map.read_raw(1, 47_990, 20, &mut raw); // across the end of the ring
         assert_eq!(raw.len(), 80);
-        assert!(map.current(Path::new(&flow.flow_dir())));
+        assert!(map.current(Path::new(&flow.flow_folder())));
         assert!(RingMap::open(&base.join("none")).is_none());
         let _ = fs::remove_dir_all(&base);
     }
@@ -224,8 +224,8 @@ mod tests {
         let base_folder = base("held");
         let flow = MxlFlow::new(&base_folder.to_string_lossy(), "dom", "wbs-ringmap-held", "RING", 48000, 1, 4800, 256, "generator");
         flow.birth();
-        let map = RingMap::open(Path::new(&flow.flow_dir())).expect("born ring");
-        let header_path = Path::new(&flow.flow_dir()).join("ring.header");
+        let map = RingMap::open(Path::new(&flow.flow_folder())).expect("born ring");
+        let header_path = Path::new(&flow.flow_folder()).join("ring.header");
         let probe = File::open(&header_path).unwrap();
         assert!(probe.try_lock().is_err(), "the sweep cannot take the exclusive lock while the map lives");
         drop(map);

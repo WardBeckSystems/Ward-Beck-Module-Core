@@ -5,10 +5,10 @@
 //! Each function gives an Answer: the reply and the property changes, or the NcMethodStatus and message of a failure.
 
 use serde_json::{json, Value};
-use wbs_plugin::params::{Kind as ParameterKind, Param};
+use wbs_plugin::params::{Kind as ParameterKind, Parameter};
 
 use crate::classes::{class_descriptor, class_name, datatype_descriptor, ids, property};
-use crate::model::{st, Device, Host, Kind, Obj};
+use crate::model::{st, Device, Host, Kind, ModelObject};
 
 /// The property changes that a command made: (oid, (level, index), value). Why: the notifications send them.
 pub(crate) type Changes = Vec<(u32, (u32, u32), Value)>;
@@ -30,7 +30,7 @@ fn success(value: Value) -> Answer {
 }
 
 /// Gives the failure of a method that the object does not have.
-pub(crate) fn no_method(object: &Obj, method: (u32, u32)) -> Failure {
+pub(crate) fn no_method(object: &ModelObject, method: (u32, u32)) -> Failure {
     (st::METHOD_NI, format!("no method {}m{} on {}", method.0, method.1, class_name(&object.class_id)))
 }
 
@@ -49,7 +49,7 @@ fn flag_argument(arguments: &Value, key: &str) -> bool {
 }
 
 /// Tells if a command may change something through the Tap. Why: control from the network must be allowed, and the object enabled.
-fn require_control(object: &Obj, host: &dyn Host) -> Result<(), Failure> {
+fn require_control(object: &ModelObject, host: &dyn Host) -> Result<(), Failure> {
     if !host.control() {
         return Err((st::UNAUTHORIZED, "control from the network is off on this Tap (NMOS IS-12 tab: CONTROL)".into()));
     }
@@ -61,7 +61,7 @@ fn require_control(object: &Obj, host: &dyn Host) -> Result<(), Failure> {
 
 /// Sets a status monitor's own setting: the bcp008 module keeps it (no CONTROL needed: they change no audio).
 /// None: not a setting of the monitor, so Set goes on as for any object.
-fn set_monitor_setting(object: &Obj, key: &str, id: (u32, u32), value: &Value, host: &dyn Host) -> Option<Answer> {
+fn set_monitor_setting(object: &ModelObject, key: &str, id: (u32, u32), value: &Value, host: &dyn Host) -> Option<Answer> {
     let failed = |status: u16, message: &str| Some(Err((status, message.to_string())));
     match id {
         (2, 1) => failed(st::INVALID, "enabled has no meaning on a status monitor (BCP-008)"),
@@ -77,7 +77,7 @@ fn set_monitor_setting(object: &Obj, key: &str, id: (u32, u32), value: &Value, h
 }
 
 /// Sets a parameter's value: written through its module.
-fn set_parameter_value(object: &Obj, parameter: &Param, id: (u32, u32), value: Value, host: &dyn Host) -> Answer {
+fn set_parameter_value(object: &ModelObject, parameter: &Parameter, id: (u32, u32), value: Value, host: &dyn Host) -> Answer {
     if parameter.kind == ParameterKind::Action {
         return Err((st::PROPERTY_NI, "an action has no value (Fire it)".into()));
     }
@@ -93,8 +93,8 @@ fn set_parameter_value(object: &Obj, parameter: &Param, id: (u32, u32), value: V
         return Err((st::PARAMETER, format!("{} wants {}", parameter.path, parameter.kind.name())));
     }
     require_control(object, host)?;
-    host.param_set(&parameter.path, &value).map_err(|error| (st::DEVICE_ERROR, error))?;
-    let now = host.param_value(&parameter.path);
+    host.parameter_set(&parameter.path, &value).map_err(|error| (st::DEVICE_ERROR, error))?;
+    let now = host.parameter_value(&parameter.path);
     Ok((json!({"status": st::OK}), vec![(object.oid, id, if now.is_null() { value } else { now })]))
 }
 
@@ -117,17 +117,17 @@ pub(crate) fn get_datatype(arguments: &Value) -> Answer {
 }
 
 /// WbsActionParameter Fire (3m1).
-pub(crate) fn fire_action(object: &Obj, parameter: &Param, host: &dyn Host) -> Answer {
+pub(crate) fn fire_action(object: &ModelObject, parameter: &Parameter, host: &dyn Host) -> Answer {
     if parameter.set.is_none() {
         return Err((st::INVALID, format!("{} does nothing", parameter.path)));
     }
     require_control(object, host)?;
-    host.param_set(&parameter.path, &Value::Null).map_err(|error| (st::DEVICE_ERROR, error))?;
+    host.parameter_set(&parameter.path, &Value::Null).map_err(|error| (st::DEVICE_ERROR, error))?;
     success(Value::Null)
 }
 
 /// A status monitor's own methods (level 4: GetLostPacketCounters, ResetCountersAndMessages …).
-pub(crate) fn call_monitor_method(object: &Obj, key: &str, method: (u32, u32), host: &dyn Host) -> Answer {
+pub(crate) fn call_monitor_method(object: &ModelObject, key: &str, method: (u32, u32), host: &dyn Host) -> Answer {
     let name = class_descriptor(&object.class_id, false)
         .and_then(|class| class["methods"].as_array()?.iter().find(|method_descriptor| method_descriptor["id"]["level"] == method.0 && method_descriptor["id"]["index"] == method.1)?["name"].as_str().map(String::from))
         .ok_or_else(|| no_method(object, method))?;
@@ -141,7 +141,7 @@ impl Device {
     }
 
     /// NcObject Set (1m2): a monitor's setting, a parameter's value, else a writable property of the object.
-    pub(crate) fn set_property(&mut self, object: &Obj, arguments: &Value, host: &dyn Host) -> Answer {
+    pub(crate) fn set_property(&mut self, object: &ModelObject, arguments: &Value, host: &dyn Host) -> Answer {
         let id = property_argument(arguments)?;
         let value = arguments.get("value").cloned().unwrap_or(Value::Null);
         if let Kind::Monitor(key) = &object.kind {
@@ -157,7 +157,7 @@ impl Device {
     }
 
     /// Gives the value of a sequence property: a failure when the property is not there or is not a sequence.
-    fn sequence_value(&self, object: &Obj, id: (u32, u32), host: &dyn Host) -> Result<Value, Failure> {
+    fn sequence_value(&self, object: &ModelObject, id: (u32, u32), host: &dyn Host) -> Result<Value, Failure> {
         let descriptor = property(&object.class_id, id).ok_or((st::PROPERTY_NI, format!("no property {}p{}", id.0, id.1)))?;
         if descriptor["isSequence"] != true {
             return Err((st::INVALID, format!("{} is not a sequence", descriptor["name"].as_str().unwrap_or("?"))));
@@ -166,7 +166,7 @@ impl Device {
     }
 
     /// NcObject GetSequenceItem (1m3).
-    pub(crate) fn get_sequence_item(&self, object: &Obj, arguments: &Value, host: &dyn Host) -> Answer {
+    pub(crate) fn get_sequence_item(&self, object: &ModelObject, arguments: &Value, host: &dyn Host) -> Answer {
         let value = self.sequence_value(object, property_argument(arguments)?, host)?;
         let item_index = arguments.get("index").and_then(Value::as_u64).ok_or((st::INVALID, "invalid index argument".to_string()))? as usize;
         match value.as_array() {
@@ -176,13 +176,13 @@ impl Device {
     }
 
     /// NcObject SetSequenceItem (1m4), AddSequenceItem (1m5) and RemoveSequenceItem (1m6): refused, each sequence is read only.
-    pub(crate) fn change_sequence(&self, object: &Obj, arguments: &Value, host: &dyn Host) -> Answer {
+    pub(crate) fn change_sequence(&self, object: &ModelObject, arguments: &Value, host: &dyn Host) -> Answer {
         self.sequence_value(object, property_argument(arguments)?, host)?;
         Err((st::READONLY, "read-only sequence".into()))
     }
 
     /// NcObject GetSequenceLength (1m7).
-    pub(crate) fn get_sequence_length(&self, object: &Obj, arguments: &Value, host: &dyn Host) -> Answer {
+    pub(crate) fn get_sequence_length(&self, object: &ModelObject, arguments: &Value, host: &dyn Host) -> Answer {
         let value = self.sequence_value(object, property_argument(arguments)?, host)?;
         success(value.as_array().map(|items| json!(items.len())).unwrap_or(Value::Null))
     }
@@ -227,7 +227,7 @@ impl Device {
     }
 
     /// WbsApiEndpoint Post (3m1): sends the body to the endpoint's path, and keeps what it answered (3p4).
-    pub(crate) fn post_to_endpoint(&mut self, object: &Obj, path: &str, takes_post: bool, arguments: &Value, host: &dyn Host) -> Answer {
+    pub(crate) fn post_to_endpoint(&mut self, object: &ModelObject, path: &str, takes_post: bool, arguments: &Value, host: &dyn Host) -> Answer {
         if !takes_post {
             return Err((st::INVALID, format!("{path} takes no POST")));
         }
@@ -244,7 +244,7 @@ impl Device {
             None => return Err((st::DEVICE_ERROR, format!("{path} has no POST"))),
         };
         let text = json!(result.to_string());
-        if let Some(endpoint_object) = self.objs.get_mut(&object.oid) {
+        if let Some(endpoint_object) = self.objects.get_mut(&object.oid) {
             endpoint_object.last_result = result;
         }
         Ok((json!({"status": st::OK, "value": text}), vec![(object.oid, (3, 4), text)]))

@@ -35,7 +35,7 @@ pub fn percent_encode(segment: &str) -> String {
 /// Decodes a percent-encoded path segment: the one decoder of the Tap (`wbs_common::pct_decode`, Tap #76).
 ///
 /// Why: the Discovery server must find a stream by the name in a requested /by-name/ path.
-pub use wbs_common::pct_decode;
+pub use wbs_common::percent_decode;
 
 /// Sends an RTSP DESCRIBE to `url` and gives the SDP of the reply, or the reason of the failure.
 ///
@@ -134,8 +134,8 @@ mod tests {
         assert_eq!(rtsp_parts("rtsp://dev.local/x"), Some(("dev.local".into(), 554, "/x".into())));
         assert_eq!(rtsp_parts("http://x"), None);
         assert_eq!(percent_encode("Stage A/1"), "Stage%20A%2F1");
-        assert_eq!(pct_decode("Stage%20A%2F1"), "Stage A/1");
-        assert_eq!(pct_decode("50%"), "50%");
+        assert_eq!(percent_decode("Stage%20A%2F1"), "Stage A/1");
+        assert_eq!(percent_decode("50%"), "50%");
         let (method, url, cseq) = rtsp_request("DESCRIBE rtsp://h/by-name/X RTSP/1.0\r\nCSeq: 4\r\n\r\n").unwrap();
         assert_eq!((method.as_str(), url.as_str(), cseq.as_deref()), ("DESCRIBE", "rtsp://h/by-name/X", Some("4")));
     }

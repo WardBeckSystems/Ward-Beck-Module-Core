@@ -4,7 +4,7 @@
 //! Why a separate file: the client count is one job, apart from the log sink (lib.rs). The host calls
 //! `client_request` and `client_summary_loop`. The diagnostics call `clients_json`. lib.rs re-exports them.
 
-use crate::{info, timestamp};
+use crate::{information, timestamp};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
@@ -42,9 +42,9 @@ pub fn client_request(ip: &str, origin: &str, method: &str, path: &str) {
     *client.paths.entry(format!("{method} {path}")).or_insert(0) += 1;
     drop(table);
     if fresh {
-        info("http", &format!("client connected: {key} (first request {method} {path})"));
+        information("http", &format!("client connected: {key} (first request {method} {path})"));
     } else if back {
-        info("http", &format!("client back after a pause: {key} ({method} {path})"));
+        information("http", &format!("client back after a pause: {key} ({method} {path})"));
     }
 }
 
@@ -70,10 +70,10 @@ pub fn client_summary_loop() {
         }
         drop(table);
         for line in lines {
-            info("http", &line);
+            information("http", &line);
         }
         for key in gone {
-            info("http", &format!("client gone quiet (2 min): {key}"));
+            information("http", &format!("client gone quiet (2 min): {key}"));
         }
     }
 }

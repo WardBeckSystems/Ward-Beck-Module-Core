@@ -283,7 +283,7 @@ pub fn log_limited(level: Level, area: &str, key: &str, every: Duration, message
 }
 
 /// Logs at the information level. Why: the short form for each crate.
-pub fn info(area: &str, message: &str) {
+pub fn information(area: &str, message: &str) {
     log(Level::Info, area, message)
 }
 /// Logs at WARN. Why: the short form for each crate.

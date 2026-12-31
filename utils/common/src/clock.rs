@@ -5,7 +5,7 @@
 //! through the re-exports in lib.rs.
 
 /// Gives the seconds since the Unix epoch as f64 (Python: time.time()). Why: the JSON (JavaScript Object Notation) values use this time scale.
-pub fn now_f64() -> f64 {
+pub fn now_seconds() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|since_epoch| since_epoch.as_secs_f64())
@@ -14,9 +14,9 @@ pub fn now_f64() -> f64 {
 
 /// The TAI leap-second offset (SMPTE (Society of Motion Picture and Television Engineers) 2059-1): TAI is now
 /// UTC (Coordinated Universal Time) + 37 seconds. Why: MXL and PTP (Precision Time Protocol) use TAI.
-pub const TAI_OFFSET_SEC: f64 = 37.0;
+pub const TAI_OFFSET_SECONDS: f64 = 37.0;
 
 /// Gives the nanoseconds on the TAI time scale (Python: current_tai_ns, UTC + 37 seconds). Why: the MXL heads carry TAI time.
-pub fn current_tai_ns() -> u64 {
-    ((now_f64() + TAI_OFFSET_SEC) * 1_000_000_000.0) as u64
+pub fn current_tai_nanoseconds() -> u64 {
+    ((now_seconds() + TAI_OFFSET_SECONDS) * 1_000_000_000.0) as u64
 }

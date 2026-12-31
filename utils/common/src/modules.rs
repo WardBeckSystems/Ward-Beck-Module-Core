@@ -173,7 +173,7 @@ pub fn asked_names() -> Vec<String> {
     if let Some(names) = environment_names() {
         return names;
     }
-    let saved = std::fs::read_to_string(crate::profile::config_path()).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()).unwrap_or_default();
+    let saved = std::fs::read_to_string(crate::profile::configuration_path()).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()).unwrap_or_default();
     saved["modules"].as_array().map(|names| names.iter().filter_map(|name| name.as_str().map(String::from)).collect()).unwrap_or_default()
 }
 
@@ -184,7 +184,7 @@ pub fn save(names: &[String]) -> Result<Choice, String> {
     if !choice.unknown.is_empty() {
         return Err(format!("no module and no bucket: {}", choice.unknown.join(", ")));
     }
-    let path = crate::profile::config_path();
+    let path = crate::profile::configuration_path();
     let mut configuration = crate::profile::Configuration::load(&path);
     configuration.rest.insert("modules".into(), json!(choice.asked));
     configuration.save(&path)?;

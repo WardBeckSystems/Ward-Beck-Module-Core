@@ -10,8 +10,8 @@
 
 /// The demand gate (#36). A module waits in it while nothing needs the Tap. Why: re-exported so that modules need only this crate.
 pub use wbs_common::demand;
-/// Real-time priority for a module's 1 millisecond thread (`rt::promote(rt::PRIO)` as its first line, Tap #34). Why: re-exported so that modules need only this crate.
-pub use wbs_common::rt;
+/// Real-time priority for a module's 1 millisecond thread (`real_time::promote(real_time::PRIORITY)` as its first line, Tap #34). Why: re-exported so that modules need only this crate.
+pub use wbs_common::real_time;
 /// The dropout counts of the loops (late passes, live-edge jumps). Why: docs/ELASTIC-DSP.md (DSP (Digital Signal Processing)) step 1 (Tap #17).
 /// The clock of a mixing module. Why: an input in a loop must not stop the mixer.
 /// The loop that the audio workers share (XTM (Ward-Beck XTM console) issue 301).
@@ -25,12 +25,12 @@ use std::sync::{Arc, Mutex};
 use wbs_mxl::{engine, MxlFlow};
 
 /// The maximum number of channels that a module carries. Why: the modules size their buffers and checks to it.
-pub const MAX_CHANNELS: usize = 64;
+pub const MAXIMUM_CHANNELS: usize = 64;
 /// The ring length of a module's output flow, in seconds (the same as the engine's). Why: a reader that is late by less than this does not lose audio.
-pub const RING_S: usize = 10;
+pub const RING_SECONDS: usize = 10;
 /// The maximum number of frames that one pass processes. A reader that is further behind skips to the live edge.
 /// Why: a late module catches up at once and does not process old audio.
-pub const MAX_BLOCK: usize = 4800;
+pub const MAXIMUM_BLOCK: usize = 4800;
 
 /// Locks `mutex`. When a thread panicked while it held the lock, it gives the guard all the same.
 ///
@@ -69,7 +69,7 @@ impl Reader {
         match self { Reader::Own(flow) => flow.sample_rate, Reader::Ext(flow) => flow.sample_rate }
     }
     /// Gives the length of the flow's ring, in frames. Why: the module keeps its read position in the ring.
-    pub fn len(&self) -> usize {
+    pub fn ring_length(&self) -> usize {
         match self { Reader::Own(flow) => flow.buffer_length, Reader::Ext(flow) => flow.buffer_length }
     }
     /// Gives the write head of the flow, or None when an external writer gives none. Why: the module reads up to it.
@@ -189,7 +189,7 @@ pub fn peaks_at_rate(channels: &[Vec<f32>], held: &mut Vec<f32>, sample_rate: u3
 }
 
 /// Sets the held peaks like `peaks`, from f64 blocks. Why: a loop that mixes in f64 need not copy its block to f32.
-pub fn peaks_f64(channels: &[Vec<f64>], held: &mut Vec<f32>) {
+pub fn peaks_of_double_samples(channels: &[Vec<f64>], held: &mut Vec<f32>) {
     held.resize(channels.len(), 0.0);
     for (held_peak, channel) in held.iter_mut().zip(channels) {
         let peak = channel.iter().fold(0.0f64, |largest, sample| largest.max(sample.abs())) as f32;
@@ -216,7 +216,7 @@ mod tests {
         let (mut single, mut double) = (vec![1.0f32], vec![1.0f32]);
         for _block in 0..frame_total / block_size {
             peaks_at_rate(&[vec![0.0; block_size]], &mut single, sample_rate);
-            peaks_f64(&[vec![0.0; block_size]], &mut double);
+            peaks_of_double_samples(&[vec![0.0; block_size]], &mut double);
         }
         [-20.0 * single[0].log10(), -20.0 * double[0].log10()]
     }

@@ -70,7 +70,7 @@ pub struct FlowDescription {
 
 /// One MXL (Media eXchange Layer) flow, as other applications see it. Why: the readers size their buffers from it.
 #[derive(Clone, Debug, Default)]
-pub struct FlowInfo {
+pub struct FlowInformation {
     pub flow_id: String,
     pub label: String,
     pub domain_id: String,
@@ -119,7 +119,7 @@ pub trait Mxl: Send + Sync {
         Vec::new()
     }
     /// Gives the description of a flow.
-    fn flow_info(&self, _flow_id: &str) -> Option<FlowInfo> {
+    fn flow_information(&self, _flow_id: &str) -> Option<FlowInformation> {
         None
     }
     /// Gives the write head of a flow, as a ring position.
@@ -190,7 +190,7 @@ pub trait MxlSdk: Send + Sync {
         false
     }
     /// Gives the description of a flow from the MXL reader.
-    fn flow_info(&self, _flow_id: &str) -> Option<FlowInfo> {
+    fn flow_information(&self, _flow_id: &str) -> Option<FlowInformation> {
         None
     }
     /// Gives the write head of a flow from the MXL reader.

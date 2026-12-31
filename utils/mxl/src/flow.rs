@@ -45,15 +45,15 @@ pub struct MxlFlow {
 
 impl MxlFlow {
 
-    /// Gives the folder of this flow (Python: flow.flow_dir). Why: the scans and the API show it.
-    pub fn flow_dir(&self) -> &str {
+    /// Gives the folder of this flow (Python: flow.flow_folder). Why: the scans and the API show it.
+    pub fn flow_folder(&self) -> &str {
         &self.files.flow_directory
     }
 
     /// Gives the flow's flow_def.json object.
     ///
     /// Why: `FlowFiles::create` writes it, and the engine lists an unborn flow (no file yet) with the same fields.
-    pub fn flow_def(&self) -> Value {
+    pub fn flow_definition(&self) -> Value {
         json!({
             "domain_id": self.domain_id,
             "flow_id": self.flow_id,
@@ -66,7 +66,7 @@ impl MxlFlow {
             "grain_duration_ns": ((self.quantum as f64 / self.sample_rate as f64) * 1_000_000_000.0) as u64,
             "time_epoch": "SMPTE-2059-1-TAI",
             "shm_path": self.files.flow_directory,
-            "created_at_tai_ns": current_tai_ns(),
+            "created_at_tai_ns": current_tai_nanoseconds(),
         })
     }
 
@@ -78,7 +78,7 @@ impl MxlFlow {
         pack_header(
             self.write_head.load(Ordering::Acquire) as u32,
             self.write_sequence.load(Ordering::Acquire),
-            current_tai_ns(),
+            current_tai_nanoseconds(),
             self.clock.overruns(),
             self.clock.underruns(),
             self.quantum as u32,
@@ -94,7 +94,7 @@ impl MxlFlow {
     }
 
     /// Gives the write sequence number (one more for each write). Why: readers see from it that new audio came.
-    pub fn write_seq(&self) -> u64 {
+    pub fn write_sequence(&self) -> u64 {
         self.write_sequence.load(Ordering::Acquire)
     }
 }

@@ -6,7 +6,7 @@
 //! digests below were recorded with the code before the split.
 
 use serde_json::Value;
-use wbs_mxl::{clock_position, current_tai_ns, write_planar, write_planar_at, MxlFlow};
+use wbs_mxl::{clock_position, current_tai_nanoseconds, write_planar, write_planar_at, MxlFlow};
 
 const RATE: u32 = 48_000;
 const LENGTH: usize = 4800;
@@ -51,8 +51,8 @@ fn without_time(mut view: Value) -> String {
 /// Gives the digests of all that a reader sees of the flow: ring.data, ring.header (without its time), and the views.
 fn record(flow: &MxlFlow) -> Vec<u64> {
     flow.meter_read(LENGTH);
-    let data = std::fs::read(std::path::Path::new(flow.flow_dir()).join("ring.data")).unwrap();
-    let mut header = std::fs::read(std::path::Path::new(flow.flow_dir()).join("ring.header")).unwrap();
+    let data = std::fs::read(std::path::Path::new(flow.flow_folder()).join("ring.data")).unwrap();
+    let mut header = std::fs::read(std::path::Path::new(flow.flow_folder()).join("ring.header")).unwrap();
     header[24..32].fill(0);
     let planar: Vec<u8> = flow.read_planar(LENGTH - 100, 300).iter().flatten().flat_map(|sample| sample.to_le_bytes()).collect();
     let mut views = vec![digest(&data), digest(&header), digest(&planar), digest(without_time(flow.get_waveform_bins()).as_bytes()), digest(without_time(flow.ring_snapshot(90)).as_bytes())];
@@ -111,7 +111,7 @@ fn slips_from_the_clock_count_as_recorded() {
     let samples = block(6, 2, 480);
     let counts = || (flow.header().overrun_count, flow.header().underrun_count);
     let put_head = |offset: i64| {
-        let now = clock_position(current_tai_ns(), RATE, RING) as i64;
+        let now = clock_position(current_tai_nanoseconds(), RATE, RING) as i64;
         flow.write_head.store((now - 480 + offset).rem_euclid(RING as i64) as usize, std::sync::atomic::Ordering::Release);
     };
     flow.write_frames(&samples[0], &samples[1]);

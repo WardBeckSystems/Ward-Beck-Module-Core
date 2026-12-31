@@ -151,8 +151,8 @@ fn idle_for(folder: &Path) -> Duration {
     let mut header_bytes = [0u8; HEADER_SIZE];
     if File::open(folder.join("ring.header")).and_then(|mut file| file.read_exact(&mut header_bytes)).is_ok() {
         let header = unpack_header(&header_bytes);
-        if header.magic == HEADER_MAGIC && header.tai_timestamp_ns != 0 {
-            idle = idle.min(Duration::from_nanos(current_tai_ns().saturating_sub(header.tai_timestamp_ns)));
+        if header.magic == HEADER_MAGIC && header.tai_timestamp_nanoseconds != 0 {
+            idle = idle.min(Duration::from_nanos(current_tai_nanoseconds().saturating_sub(header.tai_timestamp_nanoseconds)));
         }
     }
     idle
@@ -283,7 +283,7 @@ mod tests {
     fn an_old_untouched_flow_is_removed() {
         let base_folder = base("old");
         let flow = orphan(&base_folder, "wbs-flow-old");
-        let folder = std::path::PathBuf::from(flow.flow_dir());
+        let folder = std::path::PathBuf::from(flow.flow_folder());
         drop(flow); // the writer is gone: its maps and its lock go with it
         age_folder(&folder, OLD);
         // Another test of this binary (claim.rs) starts processes: between its fork and the start of its program, the new process holds a
@@ -307,11 +307,11 @@ mod tests {
     fn an_old_flow_with_a_reader_is_kept() {
         let base_folder = base("reader");
         let flow = orphan(&base_folder, "wbs-flow-read");
-        let folder = std::path::PathBuf::from(flow.flow_dir());
+        let folder = std::path::PathBuf::from(flow.flow_folder());
         drop(flow);
         age_folder(&folder, OLD);
         // A bucket module reads it (another process in the Tap): its commit watch maps the header and holds it.
-        let external = ExtFlow::native("wbs-flow-read", "READ", "dom", folder.clone()).unwrap();
+        let external = ExternalFlow::native("wbs-flow-read", "READ", "dom", folder.clone()).unwrap();
         let watch = CommitWatch::open(&folder.join("ring.header")).expect("a reader's watch");
         let swept = sweep_idle_flows(&base_folder, DAY);
         assert_eq!((swept.flows, swept.held), (0, 1));
@@ -328,7 +328,7 @@ mod tests {
     fn an_old_flow_whose_writer_still_maps_it_is_kept() {
         let base_folder = base("writer");
         let flow = orphan(&base_folder, "wbs-flow-idle-writer");
-        let folder = std::path::PathBuf::from(flow.flow_dir());
+        let folder = std::path::PathBuf::from(flow.flow_folder());
         age_folder(&folder, OLD);
         // The writer (this process) still has its maps, and its flow_def.json names no process: its lock keeps it.
         let swept = sweep_idle_flows(&base_folder, DAY);
@@ -349,7 +349,7 @@ mod tests {
     fn a_fresh_flow_is_kept() {
         let base_folder = base("fresh");
         let flow = orphan(&base_folder, "wbs-flow-fresh");
-        let folder = std::path::PathBuf::from(flow.flow_dir());
+        let folder = std::path::PathBuf::from(flow.flow_folder());
         drop(flow);
         // Written an hour ago: kept, and not counted as held.
         age_folder(&folder, Duration::from_secs(3600));
@@ -358,7 +358,7 @@ mod tests {
         // Old files but a fresh header stamp (a writer that writes through its map): kept.
         age_folder(&folder, OLD);
         let mut header_bytes = fs::read(folder.join("ring.header")).unwrap();
-        header_bytes[24..32].copy_from_slice(&current_tai_ns().to_le_bytes());
+        header_bytes[24..32].copy_from_slice(&current_tai_nanoseconds().to_le_bytes());
         let header_file = OpenOptions::new().write(true).open(folder.join("ring.header")).unwrap();
         std::os::unix::fs::FileExt::write_all_at(&header_file, &header_bytes, 0).unwrap();
         header_file.set_modified(SystemTime::now() - OLD).unwrap();
@@ -386,13 +386,13 @@ mod tests {
     fn a_writer_born_again_after_a_sweep_writes_a_fresh_ring() {
         let base_folder = base("reborn");
         let flow = orphan(&base_folder, "wbs-flow-again");
-        let folder = std::path::PathBuf::from(flow.flow_dir());
+        let folder = std::path::PathBuf::from(flow.flow_folder());
         drop(flow);
         age_folder(&folder, OLD);
         assert_eq!(sweep_idle_flows(&base_folder, DAY).flows, 1);
         let again = orphan(&base_folder, "wbs-flow-again");
         assert!(again.is_born() && folder.join("ring.data").exists());
-        let external = ExtFlow::native("wbs-flow-again", "AGAIN", "dom", folder.clone()).unwrap();
+        let external = ExternalFlow::native("wbs-flow-again", "AGAIN", "dom", folder.clone()).unwrap();
         assert_eq!(external.read_planar(0, 120)[1][0], 0.25);
         let _ = fs::remove_dir_all(&base_folder);
     }
@@ -415,7 +415,7 @@ mod tests {
     /// Ages the flow folder `dir` (see `age`). Why: most tests drop the flow first, as a run that ended.
     fn age_folder(folder: &Path, by: Duration) {
         let mut header_bytes = fs::read(folder.join("ring.header")).unwrap();
-        let tai_time = current_tai_ns() - by.as_nanos() as u64;
+        let tai_time = current_tai_nanoseconds() - by.as_nanos() as u64;
         header_bytes[24..32].copy_from_slice(&tai_time.to_le_bytes());
         // In place: a holder's map of the header must stay valid.
         let header_file = OpenOptions::new().write(true).open(folder.join("ring.header")).unwrap();

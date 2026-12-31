@@ -3,7 +3,7 @@
 //! and its writer.
 //!
 //! The format:
-//! - Domains and flows are folders under utility::shm_base(): `<domain>/<flow>/`.
+//! - Domains and flows are folders under utility::shared_memory_base(): `<domain>/<flow>/`.
 //! - Each flow has a 64-byte "MXL1" header (ring.header) and planar Float32 channels (ring.data).
 //! - The write head is indexed to TAI (International Atomic Time).
 //!
@@ -21,7 +21,7 @@
 //! - clock.rs: the lock of the write head to TAI and the dropout counters.
 //! - view.rs: what the API (Application Programming Interface) shows of a flow: the waveform bins, the meters, the ring snapshot, the sample slices.
 //! - clocked.rs: `ClockedWriter`, a running cursor on the TAI media clock for the receivers (AES67, NDI (Network Device Interface)), with slips.
-//! - external_flow.rs: `ExtFlow`, a flow that another writer owns.
+//! - external_flow.rs: `ExternalFlow`, a flow that another writer owns.
 //! - ringmap.rs: `RingMap`, a reader's own map of a ring of another process, read at the live edge (Tap #82).
 //! - home.rs: the home domain (`engine()`), the flow finder (`Locate`) and the registered flows.
 //! - header.rs: the 64-byte ring header and the 2064-byte MXL data header.
@@ -92,7 +92,7 @@ use view::FlowViews;
 pub const HEADER_MAGIC: u32 = 0x4D58_4C31;
 /// The size of the ring header: exactly 64 bytes, aligned (struct `<IIIIQQIIIIII8s`). Why: the readers map this size.
 pub const HEADER_SIZE: usize = 64;
-pub use wbs_common::{current_tai_ns, TAI_OFFSET_SEC};
+pub use wbs_common::{current_tai_nanoseconds, TAI_OFFSET_SECONDS};
 /// The number of waveform bins of the 10-second polar visualizer (72 bins/s). Why: the eye draws one segment for each bin.
 pub const BIN_COUNT: usize = 720;
 /// The folder of the Ward-Beck Test Signals domain. Why: the generators write their flows into it.

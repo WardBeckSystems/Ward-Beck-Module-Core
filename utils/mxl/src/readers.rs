@@ -61,7 +61,7 @@ impl ReaderMark {
     }
 }
 
-/// Marks a read of the flow in `folder` for a reader that keeps no state (`ExtFlow`).
+/// Marks a read of the flow in `folder` for a reader that keeps no state (`ExternalFlow`).
 pub(crate) fn mark_folder(folder: &Path) {
     if facts_only_now() {
         return;
@@ -105,7 +105,7 @@ mod tests {
         // new_unborn: with the test feature of another crate, `new` gives a born flow.
         let flow = MxlFlow::new_unborn(&base.to_string_lossy(), "dom", "wbs-flow-read", "READ", 48000, 1, 4800, 256, "rack");
         flow.set_clock_locked(false);
-        let stamp = Path::new(flow.flow_dir()).join(READ_STAMP);
+        let stamp = Path::new(flow.flow_folder()).join(READ_STAMP);
         flow.mark_read();
         assert!(!stamp.exists(), "unborn: no folder to mark");
         flow.birth();
@@ -113,7 +113,7 @@ mod tests {
         assert!(read_within(Duration::from_secs(10)), "the want that made it");
         let short = Duration::from_millis(100);
         let age = || std::thread::sleep(Duration::from_millis(150));
-        let external = ExtFlow::native("wbs-flow-read", "READ", "dom", PathBuf::from(flow.flow_dir())).expect("ring.header");
+        let external = ExternalFlow::native("wbs-flow-read", "READ", "dom", PathBuf::from(flow.flow_folder())).expect("ring.header");
         age();
         assert!(!read_within(short), "nobody read since");
         facts_only(|| {
@@ -129,7 +129,7 @@ mod tests {
         external.write_head();
         assert!(read_within(short), "a reader by path");
         age();
-        RingMap::open(Path::new(&flow.flow_dir())).expect("ring").head();
+        RingMap::open(Path::new(&flow.flow_folder())).expect("ring").head();
         assert!(read_within(short), "a mapped reader");
         let _ = fs::remove_dir_all(&base);
     }

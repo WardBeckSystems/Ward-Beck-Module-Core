@@ -112,12 +112,12 @@ impl CommitWatch {
     }
 }
 
-impl ExtFlow {
+impl ExternalFlow {
     /// Gives a watch of this flow's commits: only a Ward-Beck ring (ring.header) has them, not the CBC (Canadian Broadcasting Corporation) layout.
     ///
     /// Why: a rack reads the rings of the other racks (one process per rack) and waits for their commits.
     pub fn watch(&self) -> Option<CommitWatch> {
-        if self.is_native() { CommitWatch::open(&self.dir.join("ring.header")) } else { None }
+        if self.is_native() { CommitWatch::open(&self.folder.join("ring.header")) } else { None }
     }
 }
 
@@ -157,7 +157,7 @@ mod tests {
     fn a_commit_wakes_the_reader_and_silence_times_out() {
         let (base, flow) = ring("wake");
         let watch = flow.watch().expect("map of ring.header");
-        let external = ExtFlow::native("wbs-flow-wake", "WAKE", "dom", std::path::PathBuf::from(flow.flow_dir())).expect("ring.header");
+        let external = ExternalFlow::native("wbs-flow-wake", "WAKE", "dom", std::path::PathBuf::from(flow.flow_folder())).expect("ring.header");
         assert!(external.watch().is_some(), "a ring of another process has a watch too");
         let seen = watch.seen();
         let start = Instant::now();

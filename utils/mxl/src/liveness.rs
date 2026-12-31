@@ -14,13 +14,13 @@ use super::*;
 /// the absolute head index of a libmxl flow. None when the flow is gone.
 ///
 /// Why: the ring position cannot tell it: a writer of whole ring lengths leaves it where it was.
-pub fn write_marker(flow: &ExtFlow) -> Option<u64> {
+pub fn write_marker(flow: &ExternalFlow) -> Option<u64> {
     if !flow.is_native() {
         return flow.write_index();
     }
     let mut header_bytes = [0u8; HEADER_SIZE];
-    File::open(flow.dir.join("ring.header")).ok()?.read_exact(&mut header_bytes).ok()?;
-    Some(unpack_header(&header_bytes).write_seq)
+    File::open(flow.folder.join("ring.header")).ok()?.read_exact(&mut header_bytes).ok()?;
+    Some(unpack_header(&header_bytes).write_sequence)
 }
 
 /// The write marker of one flow as one reader saw it, and when it last changed.
@@ -123,7 +123,7 @@ mod tests {
         let flow = MxlFlow::new(&base.to_string_lossy(), "dom", "wbs-flow-marker", "MARKER", 48000, 1, 4800, 256, "generator");
         flow.set_clock_locked(false);
         flow.birth();
-        let external = ExtFlow::native("wbs-flow-marker", "MARKER", "dom", PathBuf::from(flow.flow_dir())).expect("ring.header");
+        let external = ExternalFlow::native("wbs-flow-marker", "MARKER", "dom", PathBuf::from(flow.flow_folder())).expect("ring.header");
         let before = write_marker(&external).expect("write sequence");
         assert_eq!(before, 0, "nothing wrote yet");
         assert!(!WriteWatch::new(before).live(before, Instant::now(), LIMIT));

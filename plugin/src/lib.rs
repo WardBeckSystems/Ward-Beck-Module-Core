@@ -113,7 +113,7 @@ pub trait Plugin: Send + Sync {
 }
 
 /// One message of an egress WebSocket. Why: an Egress source gives text, audio, or nothing yet.
-pub enum EgressMsg {
+pub enum EgressMessage {
     /// A text message (JSON (JavaScript Object Notation): what follows).
     Text(String),
     /// A binary message (audio).
@@ -127,7 +127,7 @@ pub enum EgressMsg {
 /// Why: the host owns the socket, and the plugin owns the audio. This trait joins them.
 pub trait Egress: Send {
     /// Gives the next message, in approximately 50 milliseconds (Idle when there is none yet). None: the stream is at its end.
-    fn next(&mut self) -> Option<EgressMsg>;
+    fn next(&mut self) -> Option<EgressMessage>;
 }
 
 /// One HTTP endpoint of a plugin. Why: NMOS IS-12, the diagnostics and GET /api/plugins list them.

@@ -3,7 +3,7 @@
 //! head and the samples are then read with no file open and no allocation
 //! (WardBeckSystems/WBSps.ca-Site-building-tools#64).
 //!
-//! Why a separate file: `ExtFlow` (external_flow.rs) is the description of a flow, cached and copied, and reads by
+//! Why a separate file: `ExternalFlow` (external_flow.rs) is the description of a flow, cached and copied, and reads by
 //! path; this is one reader's open state. User: wbs-rackio `Reader`.
 //!
 //! A Ward-Beck ring (ring.header + ring.data) is mapped (`RingMap`, which also keeps the sweep off it). The CBC
@@ -37,9 +37,9 @@ struct State {
     head: Option<usize>,
 }
 
-/// A flow of another writer, held open by one reader. It gives the flow's facts as the `ExtFlow` it is made from.
+/// A flow of another writer, held open by one reader. It gives the flow's facts as the `ExternalFlow` it is made from.
 pub struct HeldRing {
-    flow: ExtFlow,
+    flow: ExternalFlow,
     native_paths: (PathBuf, PathBuf),
     continuous_paths: (PathBuf, PathBuf),
     reader_mark: readers::ReaderMark,
@@ -48,8 +48,8 @@ pub struct HeldRing {
 }
 
 impl std::ops::Deref for HeldRing {
-    type Target = ExtFlow;
-    fn deref(&self) -> &ExtFlow {
+    type Target = ExternalFlow;
+    fn deref(&self) -> &ExternalFlow {
         &self.flow
     }
 }
@@ -70,10 +70,10 @@ pub(crate) fn read_at(file: &File, bytes: &mut [u8], offset: u64) -> std::io::Re
 }
 
 impl HeldRing {
-    pub fn new(flow: ExtFlow) -> HeldRing {
-        let pair = |first: &str, second: &str| (flow.dir.join(first), flow.dir.join(second));
+    pub fn new(flow: ExternalFlow) -> HeldRing {
+        let pair = |first: &str, second: &str| (flow.folder.join(first), flow.folder.join(second));
         let (native_paths, continuous_paths) = (pair("ring.header", "ring.data"), pair("data", "channels"));
-        let reader_mark = readers::ReaderMark::new(&flow.dir);
+        let reader_mark = readers::ReaderMark::new(&flow.folder);
         let held_ring = HeldRing { flow, native_paths, continuous_paths, reader_mark, state: Mutex::default() };
         held_ring.hold(&mut held_ring.state());
         held_ring
@@ -90,7 +90,7 @@ impl HeldRing {
         }
         state.tried = Some(Instant::now());
         state.held = if self.flow.is_native() {
-            RingMap::open(&self.flow.dir).map(Held::Native)
+            RingMap::open(&self.flow.folder).map(Held::Native)
         } else {
             let open = |path: &PathBuf| {
                 let file = File::open(path).ok()?;
@@ -121,7 +121,7 @@ impl HeldRing {
         }
     }
 
-    /// `ExtFlow::write_head`, from the held files.
+    /// `ExternalFlow::write_head`, from the held files.
     pub fn write_head(&self) -> Option<usize> {
         let state = &mut *self.state();
         self.hold(state);
@@ -148,7 +148,7 @@ impl HeldRing {
         head
     }
 
-    /// `ExtFlow::read_planar`, into `out` (one buffer for each channel, kept by the caller). It does not allocate
+    /// `ExternalFlow::read_planar`, into `out` (one buffer for each channel, kept by the caller). It does not allocate
     /// once the buffers have the capacity.
     pub fn read_planar_into(&self, start: usize, count: usize, out: &mut Vec<Vec<f32>>) {
         let state = &mut *self.state();
@@ -215,7 +215,7 @@ mod tests {
     fn a_native_ring_held_reads_as_by_path() {
         let base = base("native");
         let flow = writer(&base, 2);
-        let external = ExtFlow::native("wbs-held", "HELD", "dom", PathBuf::from(flow.flow_dir())).expect("ring.header");
+        let external = ExternalFlow::native("wbs-held", "HELD", "dom", PathBuf::from(flow.flow_folder())).expect("ring.header");
         let held = HeldRing::new(external.clone());
         for level in [0.25, 0.5] {
             write_planar(&flow, &[vec![level; 3000], vec![-level; 3000]]);
@@ -249,7 +249,7 @@ mod tests {
             }
         };
         make(4800 + 7, 0.5);
-        let flow = ExtFlow { flow_id: "cbc".into(), label: "CBC".into(), domain_id: "dom".into(), channel_count: 2, sample_rate: 48000, quantum: 256, buffer_length: 4800, dir: folder.clone() };
+        let flow = ExternalFlow { flow_id: "cbc".into(), label: "CBC".into(), domain_id: "dom".into(), channel_count: 2, sample_rate: 48000, quantum: 256, buffer_length: 4800, folder: folder.clone() };
         let held = HeldRing::new(flow.clone());
         assert_eq!((held.write_head(), flow.write_head()), (Some(7), Some(7)));
         let mut out = Vec::new();

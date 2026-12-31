@@ -277,7 +277,7 @@ pub fn flag_value<'arguments>(arguments: &'arguments [String], name: &str) -> Op
 
 /// Gives the path of `tap.json` on this OS (WBS_CONFIG names the file itself; a test has its own, `wbs_log::test_folder`).
 /// Why: load and save use it.
-pub fn config_path() -> PathBuf {
+pub fn configuration_path() -> PathBuf {
     if let Some(path) = std::env::var_os("WBS_CONFIG").filter(|path| !path.is_empty()) {
         return PathBuf::from(path);
     }
@@ -336,7 +336,7 @@ fn live() -> &'static RwLock<Live> {
 
 /// Loads the live state from the arguments, the environment and tap.json. Why: `init` and live call it.
 fn load_live(arguments: &[String]) -> Live {
-    let path = config_path();
+    let path = configuration_path();
     let configuration = Configuration::load(&path);
     let environment = std::env::var("WBS_PROFILE").ok().filter(|value| !value.trim().is_empty());
     let (asked, source) = resolve(flag_value(arguments, "--profile"), environment.as_deref(), configuration.profile.as_deref());
@@ -352,7 +352,7 @@ pub fn init(arguments: &[String]) {
     if let Some(why) = live_state.refused {
         wbs_log::warn("profile", &format!("{why}: profile {} used", live_state.profile.name()));
     }
-    wbs_log::info("profile", &format!("profile {} (from {}), TEST MODE {}, config {}", live_state.profile.name(), live_state.source.name(), if live_state.test_mode { "on" } else { "off" }, live_state.path.display()));
+    wbs_log::information("profile", &format!("profile {} (from {}), TEST MODE {}, config {}", live_state.profile.name(), live_state.source.name(), if live_state.test_mode { "on" } else { "off" }, live_state.path.display()));
     *live().write().unwrap_or_else(|poisoned| poisoned.into_inner()) = live_state;
 }
 
@@ -378,7 +378,7 @@ pub fn gates() -> Gates {
 }
 
 /// Gives a copy of the configuration. Why: site.rs reads `site` from it.
-pub fn config() -> Configuration {
+pub fn configuration() -> Configuration {
     read(|live_state| live_state.configuration.clone())
 }
 
@@ -436,7 +436,7 @@ pub fn set(profile: Profile) -> Result<bool, String> {
         (old, in_force(&live_state), live_state.configuration.clone(), live_state.path.clone())
     };
     save_keeping_choice(configuration, &path)?;
-    wbs_log::info("profile", &format!("profile {} set live, saved in {}", profile.name(), path.display()));
+    wbs_log::information("profile", &format!("profile {} set live, saved in {}", profile.name(), path.display()));
     tell(&old, &new);
     Ok(restart_needed(&old, &new))
 }
@@ -484,7 +484,7 @@ pub fn set_test_mode(on: bool) -> Result<(), String> {
         (old, in_force(&live_state), live_state.configuration.clone(), live_state.path.clone())
     };
     save_keeping_choice(configuration, &path)?;
-    wbs_log::info("profile", &format!("TEST MODE {} set live, saved in {}", if on { "on" } else { "off" }, path.display()));
+    wbs_log::information("profile", &format!("TEST MODE {} set live, saved in {}", if on { "on" } else { "off" }, path.display()));
     tell(&old, &new);
     Ok(())
 }
@@ -703,7 +703,7 @@ mod tests {
     fn a_test_has_its_own_places() {
         let folder = wbs_log::test_folder().expect("this is a test");
         assert!(folder.starts_with(std::env::temp_dir()) && folder.ends_with(std::process::id().to_string()));
-        for (variable, path) in [("WBS_CONFIG", config_path()), ("WBS_LOG_FILE", wbs_log::log_path()), ("WBS_SHM_BASE", crate::shm_base().into())] {
+        for (variable, path) in [("WBS_CONFIG", configuration_path()), ("WBS_LOG_FILE", wbs_log::log_path()), ("WBS_SHM_BASE", crate::shared_memory_base().into())] {
             assert!(std::env::var_os(variable).is_some() || path.starts_with(&folder), "{variable}: {}", path.display());
         }
     }

@@ -30,7 +30,7 @@
 
 /// The priority that the 1 millisecond threads ask for. Why: under PipeWire's data loop (88) and its clients (`rt.prio`
 /// 83), so the sound server still comes first; over every SCHED_OTHER thread. rtkit caps it at its own top (20).
-pub const PRIO: i32 = 30;
+pub const PRIORITY: i32 = 30;
 
 /// The soft and hard `RLIMIT_RTTIME` in µs (the issue: 200,000 soft / 500,000 hard). Why: a 1 millisecond loop that runs
 /// 200 milliseconds without a pause has lost its way; the soft limit sends SIGXCPU (the thread drops to SCHED_OTHER), the hard
@@ -159,7 +159,7 @@ mod imp {
 
     /// Reads one rtkit property (an integer) from `busctl get-property` ("i 20" / "x 200000").
     fn rtkit_property(name: &str) -> Option<i64> {
-        let out = crate::run_cmd(
+        let out = crate::run_command(
             &["busctl", "--system", "get-property", "org.freedesktop.RealtimeKit1", "/org/freedesktop/RealtimeKit1", "org.freedesktop.RealtimeKit1", name],
             Duration::from_secs(2),
         )?;
@@ -180,7 +180,7 @@ mod imp {
                 "busctl", "--system", "call", "org.freedesktop.RealtimeKit1", "/org/freedesktop/RealtimeKit1",
                 "org.freedesktop.RealtimeKit1", "MakeThreadRealtimeWithPID", "ttu", &process_id, &thread_id, &priority,
             ];
-            match crate::run_cmd_full(&arguments, Duration::from_secs(3)) {
+            match crate::run_command_full(&arguments, Duration::from_secs(3)) {
                 Some((_, 0)) => Ok(()),
                 Some((_, code)) => Err(format!("rtkit said no (busctl exit {code})")),
                 None => Err("busctl did not run".into()),
@@ -232,7 +232,7 @@ mod tests {
     fn promote_is_true_to_the_kernel() {
         let (before, result, after) = std::thread::spawn(|| {
             let scheduling_policy = || unsafe { libc::sched_getscheduler(0) } & !libc::SCHED_RESET_ON_FORK;
-            (scheduling_policy(), imp::promote(PRIO, false), scheduling_policy())
+            (scheduling_policy(), imp::promote(PRIORITY, false), scheduling_policy())
         })
         .join()
         .unwrap();
@@ -256,7 +256,7 @@ mod tests {
     fn the_runaway_limit_is_set() {
         let _limit = LIMIT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         std::thread::spawn(|| {
-            let _ = imp::promote(PRIO, false);
+            let _ = imp::promote(PRIORITY, false);
         })
         .join()
         .unwrap();
@@ -275,7 +275,7 @@ mod tests {
             .map(|_| {
                 let (ready, turn) = (ready.clone(), turn.clone());
                 let run = move || {
-                    let result = imp::promote(PRIO, std::env::var("RT_TEST").as_deref() == Ok("rtkit"));
+                    let result = imp::promote(PRIORITY, std::env::var("RT_TEST").as_deref() == Ok("rtkit"));
                     ready.wait();
                     let _turn = turn.lock().unwrap();
                     let started = std::time::Instant::now();
@@ -327,7 +327,7 @@ mod tests {
     fn sigxcpu_puts_the_soft_limit_back() {
         let _limit = LIMIT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         std::thread::spawn(|| {
-            let _ = imp::promote(PRIO, false);
+            let _ = imp::promote(PRIORITY, false);
         })
         .join()
         .unwrap();

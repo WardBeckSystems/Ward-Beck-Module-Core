@@ -3,7 +3,7 @@
 //!
 //! - A **late pass**: the time from one pass to the next was longer than the loop's deadline. The audio still
 //!   flows (the loop catches up), but the margin is gone.
-//! - A **jump**: a reader was more than `MAX_BLOCK` behind its input and skipped to the live edge. That is a gap in
+//! - A **jump**: a reader was more than `MAXIMUM_BLOCK` behind its input and skipped to the live edge. That is a gap in
 //!   the audio: a dropout. `jump_on` also keeps the input that jumped and how far its writer was (Tap #62).
 //! - A **quiet skip**: the same jump, but all that was skipped is silence. No audio is lost, so it is no dropout; the
 //!   log names it all the same, in one line a minute at most (`QUIET_EVERY`).
@@ -77,7 +77,7 @@ struct Jumped {
 /// a ring ahead is a writer that went back: negative. In milliseconds.
 ///
 /// Why: a ring position has no sign. A writer that is set back 10 milliseconds looks 9,990 milliseconds ahead (Tap #62).
-pub fn distance_ms(ahead: usize, ring_length: usize, rate: u32) -> f64 {
+pub fn distance_milliseconds(ahead: usize, ring_length: usize, rate: u32) -> f64 {
     let signed_frames = if ahead > ring_length / 2 { ahead as f64 - ring_length as f64 } else { ahead as f64 };
     signed_frames * 1000.0 / rate.max(1) as f64
 }
@@ -236,7 +236,7 @@ impl Counts {
             *logged = (late, jumps, quiet, held);
             drop(logged);
             let inputs = self.take_inputs();
-            wbs_log::info("dropouts", &format!("{}: {new_quiet} skip(s) over silence since the last line{inputs}", self.name));
+            wbs_log::information("dropouts", &format!("{}: {new_quiet} skip(s) over silence since the last line{inputs}", self.name));
             return;
         }
         *logged = (late, jumps, quiet, held);
@@ -293,8 +293,8 @@ mod tests {
     /// Why: the log must name the input and tell a late reader from a writer that went back (Tap #62).
     #[test]
     fn a_jump_names_its_input_and_distance() {
-        assert_eq!(distance_ms(5424, 480_000, 48_000), 113.0);
-        assert!((distance_ms(480_000 - 566, 480_000, 48_000) + 11.8).abs() < 0.1);
+        assert_eq!(distance_milliseconds(5424, 480_000, 48_000), 113.0);
+        assert!((distance_milliseconds(480_000 - 566, 480_000, 48_000) + 11.8).abs() < 0.1);
         let counts = counter("test-inputs");
         // The first jump writes a line at once; the next ones wait for the next line.
         counts.jump_on("first", 101.0, false);

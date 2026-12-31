@@ -13,7 +13,7 @@
 //! An undo is refused (409) when the value changed again after that change (the answer names the newer change, so
 //! that the user picks), when it was undone already, and for an on-air parameter without ARM (as LOGIC does).
 
-use crate::reply::{json_error, json_reply, loads_obj, qs_first, qs_int, Reply};
+use crate::reply::{json_error, json_reply, loads_object, query_value, query_integer, Reply};
 use crate::rewindle::{self, Change, Who};
 use crate::{params, Plugin, RouteResult};
 use serde_json::{json, Map, Value};
@@ -23,8 +23,8 @@ const STATEBASE: &str = "/api/statebase";
 
 /// Gives the changes after `since` (all with 0), of one path or all. Why: GET /api/params/history.
 pub fn history(query: &str) -> Result<Value, String> {
-    let since = qs_int(query, "since", 0)?.max(0) as u64;
-    let path = qs_first(query, "path");
+    let since = query_integer(query, "since", 0)?.max(0) as u64;
+    let path = query_value(query, "path");
     let log = rewindle::log();
     let list: Vec<Value> = log.changes.iter().filter(|change| change.rev > since && path.as_deref().is_none_or(|wanted| wanted == change.path)).map(Change::json).collect();
     let rev = log.changes.iter().map(|change| change.rev).max().unwrap_or(0);
@@ -84,7 +84,7 @@ fn pick(request: &Map<String, Value>, me: &str) -> Option<Change> {
 ///
 /// Why: the operator undoes their last changes (Control+Z), or any line of the history.
 pub fn undo(body: &str) -> Result<Reply, String> {
-    let request = loads_obj(body)?;
+    let request = loads_object(body)?;
     let me = rewindle::client().name;
     let Some(change) = pick(&request, &me) else {
         return Ok(json_error(404, "no such change in the log (it keeps 5 min, max. 1,000)"));
@@ -152,7 +152,7 @@ mod tests {
         put_change(9_000_001, "un/a", Who::named("xtm:pick"));
         put_change(9_000_002, "un/b", Who::named("xtm:other"));
         put_change(9_000_003, "un/c", Who { name: "undo".into(), undoes: Some(9_000_001), by: Some("xtm:pick".into()), ..Who::default() });
-        let request = |text: &str| loads_obj(text).unwrap();
+        let request = |text: &str| loads_object(text).unwrap();
         assert_eq!(pick(&request(r#"{"n": 1}"#), "xtm:pick").map(|change| change.rev), Some(9_000_001));
         assert_eq!(pick(&request(r#"{"redo": true}"#), "xtm:pick").map(|change| change.rev), Some(9_000_003));
         assert_eq!(pick(&request(r#"{"rev": 9000002}"#), "xtm:pick").map(|change| change.path), Some("un/b".into()));
@@ -174,7 +174,7 @@ mod tests {
         }
         fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
             (path == "/api/untest").then(|| {
-                *LEVEL.lock().unwrap() = loads_obj(body)?["level"].as_f64().unwrap_or(0.0);
+                *LEVEL.lock().unwrap() = loads_object(body)?["level"].as_f64().unwrap_or(0.0);
                 Ok(json_reply(&json!({"ok": true})))
             })
         }
@@ -183,7 +183,7 @@ mod tests {
     #[test]
     fn undo_puts_the_old_value_back_and_redo_takes_it_back() {
         crate::register(&Untest);
-        params::declare(vec![params::Param::number("untest", "untest/level", "UNTEST · LEVEL", -80.0, 0.0, "dB", 0.1).read("/api/untest", "/level").write("/api/untest", r#"{"level": $v}"#)]);
+        params::declare(vec![params::Parameter::number("untest", "untest/level", "UNTEST · LEVEL", -80.0, 0.0, "dB", 0.1).read("/api/untest", "/level").write("/api/untest", r#"{"level": $v}"#)]);
         params::refresh(None);
         let me = || Who::named("xtm:e2e");
         rewindle::as_client(me(), || params::set("untest/level", &json!(-6.0))).unwrap();

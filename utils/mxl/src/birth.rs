@@ -269,7 +269,7 @@ impl MxlFlow {
         if !rings_listed() {
             return;
         }
-        let mut definition = self.flow_def();
+        let mut definition = self.flow_definition();
         claim::claim(&mut definition);
         definition["unborn"] = Value::Bool(true);
         if fs::create_dir_all(&self.files.flow_directory).is_ok() {
@@ -279,7 +279,7 @@ impl MxlFlow {
 
     /// Writes the files of the flow's present state and gives their maps (`FlowFiles::create`).
     pub(crate) fn make_files(&self) -> std::io::Result<Maps> {
-        self.files.create(self.flow_def(), self.header_bytes())
+        self.files.create(self.flow_definition(), self.header_bytes())
     }
 
     /// Makes the files and maps again when the flow was closed (Python: ensure_open). It does not give an unborn

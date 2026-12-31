@@ -84,7 +84,7 @@ fn lock() -> std::sync::MutexGuard<'static, Holds> {
 pub fn want() {
     LAST_WANT.store(now_milliseconds(), Ordering::Release);
     if ASLEEP.swap(false, Ordering::AcqRel) && ENABLED.load(Ordering::Acquire) {
-        wbs_log::info("demand", "awake: wanted");
+        wbs_log::information("demand", "awake: wanted");
     }
 }
 
@@ -199,8 +199,8 @@ pub fn awake() -> bool {
     let on = by.is_some();
     if ASLEEP.swap(!on, Ordering::AcqRel) == on {
         match by {
-            Some(holder) => wbs_log::info("demand", &format!("awake: held by {holder}")),
-            None => wbs_log::info("demand", &format!("asleep: nothing wanted for {idle} s")),
+            Some(holder) => wbs_log::information("demand", &format!("awake: held by {holder}")),
+            None => wbs_log::information("demand", &format!("asleep: nothing wanted for {idle} s")),
         }
     }
     on

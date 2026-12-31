@@ -11,13 +11,13 @@ use std::time::{Duration, Instant};
 /// It discards stderr and ignores the exit status (as Python subprocess.run(...).stdout).
 ///
 /// Why: the probes of the Tap (pactl, ip, aplay …) must not hang the caller.
-pub fn run_cmd(arguments: &[&str], timeout: Duration) -> Option<String> {
-    run_cmd_full(arguments, timeout).map(|(out, _code)| out)
+pub fn run_command(arguments: &[&str], timeout: Duration) -> Option<String> {
+    run_command_full(arguments, timeout).map(|(out, _code)| out)
 }
 
 /// Runs a command as run_cmd, and also gives the exit code (-1 if a signal stopped it).
 /// Why: some callers must know if the command failed.
-pub fn run_cmd_full(arguments: &[&str], timeout: Duration) -> Option<(String, i32)> {
+pub fn run_command_full(arguments: &[&str], timeout: Duration) -> Option<(String, i32)> {
     let (program, rest) = arguments.split_first()?;
     let mut child = match Command::new(program)
         .args(rest)

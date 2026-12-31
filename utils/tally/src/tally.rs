@@ -88,7 +88,7 @@ impl Tally {
         json!({
             "identity": {"source_id": source_id, "flow_id": flow},
             "event_type": self.event_type(),
-            "timing": {"creation_timestamp": tai(wbs_common::now_f64()), "origin_timestamp": tai(self.at)},
+            "timing": {"creation_timestamp": tai(wbs_common::now_seconds()), "origin_timestamp": tai(self.at)},
             "payload": payload(&self.value),
             "message_type": "state",
         })

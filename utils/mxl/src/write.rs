@@ -123,7 +123,7 @@ impl MxlFlow {
         let new_head = (head + frame_count) % self.buffer_length;
         self.write_head.store(new_head, Ordering::Release);
         let sequence = self.write_sequence.fetch_add(1, Ordering::AcqRel) + 1;
-        let tai = current_tai_ns();
+        let tai = current_tai_nanoseconds();
         unsafe {
             std::ptr::copy_nonoverlapping((new_head as u32).to_le_bytes().as_ptr(), maps.header_writer.add(8), 4);
             std::ptr::copy_nonoverlapping(sequence.to_le_bytes().as_ptr(), maps.header_writer.add(16), 8);

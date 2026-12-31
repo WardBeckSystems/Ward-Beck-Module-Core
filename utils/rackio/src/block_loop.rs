@@ -42,7 +42,7 @@ pub trait BlockWorker {
 /// The thread gets real-time priority before `make` is called. Why: a 1 millisecond loop must not wait behind the load
 /// (Ward-Beck-Audio-Tap#34). A thread that `make` starts takes the same scheduling.
 pub fn run<Worker: BlockWorker>(make: impl FnOnce() -> Worker, stop: Option<&AtomicBool>) {
-    let _ = crate::rt::promote(crate::rt::PRIO);
+    let _ = crate::real_time::promote(crate::real_time::PRIORITY);
     let mut worker = make();
     while !stop.is_some_and(|flag| flag.load(Ordering::Acquire)) {
         if Worker::SLEEPS_WITH_THE_TAP && crate::demand::wait_awake() {

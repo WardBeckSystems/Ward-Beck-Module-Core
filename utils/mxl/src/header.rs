@@ -43,8 +43,8 @@ pub struct RingHeader {
     pub magic: u32,
     pub version: u32,
     pub write_head: u32,
-    pub write_seq: u64,
-    pub tai_timestamp_ns: u64,
+    pub write_sequence: u64,
+    pub tai_timestamp_nanoseconds: u64,
     pub overrun_count: u32,
     pub underrun_count: u32,
     pub quantum: u32,
@@ -67,8 +67,8 @@ pub fn unpack_header(bytes: &[u8]) -> RingHeader {
         magic: unsigned_32_at(0),
         version: unsigned_32_at(4),
         write_head: unsigned_32_at(8),
-        write_seq: unsigned_64_at(16),
-        tai_timestamp_ns: unsigned_64_at(24),
+        write_sequence: unsigned_64_at(16),
+        tai_timestamp_nanoseconds: unsigned_64_at(24),
         overrun_count: unsigned_32_at(32),
         underrun_count: unsigned_32_at(36),
         quantum: unsigned_32_at(40),
@@ -124,7 +124,7 @@ pub fn create_mxl_data_header(
     put(&mut raw, 0x38, &0xFFFF_FFFF_0000_0000u64.to_le_bytes());
     put(&mut raw, 0x88, &channel_count.to_le_bytes());
     put(&mut raw, 0x8C, &buffer_length.to_le_bytes());
-    let now_nanoseconds = current_tai_ns();
+    let now_nanoseconds = current_tai_nanoseconds();
     put(&mut raw, 0xD0, &now_nanoseconds.to_le_bytes());
     put(&mut raw, 0xD8, &now_nanoseconds.to_le_bytes());
     // At 0x800: write_head = 0 (u64), write_seq = 0 (u32). These bytes are already zero.

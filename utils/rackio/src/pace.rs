@@ -18,7 +18,7 @@ pub const QUIET: f64 = 1e-5;
 /// How long a loop keeps its short pace after the last sound in or out: the tails (release, hold, an echo, a fade)
 /// ring out first.
 pub const TAIL: Duration = Duration::from_secs(4);
-/// The pass of a resting rack module: one block each 80 milliseconds (under MAX_BLOCK, 100 milliseconds, so the source does not skip ahead).
+/// The pass of a resting rack module: one block each 80 milliseconds (under MAXIMUM_BLOCK, 100 milliseconds, so the source does not skip ahead).
 pub const REST_WAKE: Duration = Duration::from_millis(80);
 /// The pass of a resting mixer: 20 milliseconds. Why: see the file comment.
 pub const MIXER_REST: Duration = Duration::from_millis(20);
@@ -71,7 +71,7 @@ impl Pace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::MAX_BLOCK;
+    use crate::MAXIMUM_BLOCK;
 
     #[test]
     fn silence_rests_after_the_tail_and_sound_wakes_at_once() {
@@ -88,8 +88,8 @@ mod tests {
 
     #[test]
     fn a_rest_pass_stays_under_the_skip_and_the_preroll() {
-        // At rest a pass reads approximately one rest of audio; it must stay under MAX_BLOCK, or the reader skips ahead.
-        assert!((REST_WAKE.as_secs_f64() * 48000.0) < MAX_BLOCK as f64);
+        // At rest a pass reads approximately one rest of audio; it must stay under MAXIMUM_BLOCK, or the reader skips ahead.
+        assert!((REST_WAKE.as_secs_f64() * 48000.0) < MAXIMUM_BLOCK as f64);
         // A mixer's rest stays under an AES67 pre-roll (1920 frames, 40 milliseconds) and the 60 millisecond stall of
         // lead.rs.
         assert!(MIXER_REST < Duration::from_millis(40));

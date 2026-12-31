@@ -23,7 +23,7 @@ pub fn refused() -> Option<io::Error> {
 /// picks). Gives an error, and joins nothing, when the profile does not let the Tap listen (`local`).
 ///
 /// Why: each multicast join of the Tap goes through this one gate. The callers already log a failed join and go on.
-pub fn join_v4(socket: &Socket, group: &Ipv4Addr, interface: InterfaceIndexOrAddress) -> io::Result<()> {
+pub fn join_multicast_version_4(socket: &Socket, group: &Ipv4Addr, interface: InterfaceIndexOrAddress) -> io::Result<()> {
     if let Some(refusal) = refused() {
         return Err(refusal);
     }
@@ -44,10 +44,10 @@ mod tests {
         let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).unwrap();
         let group: Ipv4Addr = "239.255.255.255".parse().unwrap();
         profile::set_unsaved(Profile::Local);
-        let refusal = join_v4(&socket, &group, InterfaceIndexOrAddress::Address(Ipv4Addr::UNSPECIFIED)).unwrap_err();
+        let refusal = join_multicast_version_4(&socket, &group, InterfaceIndexOrAddress::Address(Ipv4Addr::UNSPECIFIED)).unwrap_err();
         assert_eq!(refusal.kind(), io::ErrorKind::Unsupported);
         assert_eq!(refusal.to_string(), "profile local: no multicast");
-        assert!(join_v4(&socket, &group, InterfaceIndexOrAddress::Index(1)).is_err());
+        assert!(join_multicast_version_4(&socket, &group, InterfaceIndexOrAddress::Index(1)).is_err());
         profile::set_unsaved(Profile::Listen);
         assert!(refused().is_none(), "listen receives");
         profile::set_unsaved(Profile::Full);

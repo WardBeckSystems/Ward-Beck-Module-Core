@@ -42,13 +42,13 @@ pub fn registered_flows() -> Vec<Arc<MxlFlow>> {
 /// trait and gives it with `provide_home`.
 pub trait Locate: Send + Sync {
     /// Gives the shared memory base folder. Why: all domains are under it.
-    fn shm_base_dir(&self) -> String;
+    fn shared_memory_base_folder(&self) -> String;
     /// Gives the id of the engine's domain. Why: new flows go into it.
     fn domain_id(&self) -> String;
     /// Gives one of the engine's own flows (or a registered flow). Why: a module reads it by its id.
     fn flow(&self, flow_id: &str) -> Option<Arc<MxlFlow>>;
     /// Gives a flow that another writer owns (another domain, another process). Why: a module can read it too.
-    fn external_flow(&self, flow_id: &str) -> Option<ExtFlow>;
+    fn external_flow(&self, flow_id: &str) -> Option<ExternalFlow>;
     /// Gives every domain and flow under the shared memory base (the scan of /api/mxl). Why: the pages list them.
     fn scan_all_domains(&self) -> Value;
     /// Gives the ids of the engine's own flows. Why: the pickers list them.
@@ -79,8 +79,8 @@ pub fn engine() -> &'static Home {
 
 impl Home {
     /// Gives the shared memory base folder (the default when there is no finder). Why: see `Locate::shm_base_dir`.
-    pub fn shm_base_dir(&self) -> String {
-        LOCATE.get().map(|locate| locate.shm_base_dir()).unwrap_or_else(util::shm_base)
+    pub fn shared_memory_base_folder(&self) -> String {
+        LOCATE.get().map(|locate| locate.shared_memory_base_folder()).unwrap_or_else(util::shared_memory_base)
     }
     /// Gives the engine's domain id (`ENGINE_DOMAIN_ID` when there is no finder). Why: see `Locate::domain_id`.
     pub fn domain_id(&self) -> String {
@@ -94,7 +94,7 @@ impl Home {
         }
     }
     /// Gives an external flow by its id (None when there is no finder). Why: see `Locate::external_flow`.
-    pub fn external_flow(&self, flow_id: &str) -> Option<ExtFlow> {
+    pub fn external_flow(&self, flow_id: &str) -> Option<ExternalFlow> {
         LOCATE.get().and_then(|locate| locate.external_flow(flow_id))
     }
     /// Gives the ids of the engine's flows (the registered flows when there is no finder). Why: see `Locate::flow_ids`.

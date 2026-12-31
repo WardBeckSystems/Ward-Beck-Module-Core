@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 /// Runs an audio-graph command with a 2.5 seconds timeout. Gives (code, stdout, stderr), trimmed. It logs a failure.
 /// Why: pactl can hang when PipeWire is busy. The Tap must not wait on it.
-pub fn run_cmd(arguments: &[&str]) -> (i32, String, String) {
+pub fn run_command(arguments: &[&str]) -> (i32, String, String) {
     let Some((program, rest)) = arguments.split_first() else { return (-1, String::new(), "empty command".into()) };
     let mut child = match Command::new(program)
         .args(rest)
@@ -74,5 +74,5 @@ pub fn run_mutating(arguments: &[&str]) -> (i32, String, String) {
         println!("[DRY RUN] {}", arguments.join(" "));
         return (-1, String::new(), "dry run".into());
     }
-    run_cmd(arguments)
+    run_command(arguments)
 }

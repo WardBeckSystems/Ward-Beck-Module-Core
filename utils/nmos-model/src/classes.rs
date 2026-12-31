@@ -10,7 +10,7 @@
 
 use serde_json::{json, Value};
 use std::sync::OnceLock;
-use wbs_plugin::params::{Kind as ParameterKind, Param};
+use wbs_plugin::params::{Kind as ParameterKind, Parameter};
 
 use crate::model::{ACTION_CLASS, BOOLEAN_CLASS, ENDPOINT_CLASS, NUMBER_CLASS, STRING_CLASS};
 
@@ -94,7 +94,7 @@ fn parameter_classes() -> Vec<Value> {
 }
 
 /// Gives the class id of a parameter. Why: `Device::add_params()` makes each object with it.
-pub fn parameter_class(parameter: &Param) -> [i64; 4] {
+pub fn parameter_class(parameter: &Parameter) -> [i64; 4] {
     match parameter.kind {
         ParameterKind::Bool => BOOLEAN_CLASS,
         ParameterKind::Number { .. } => NUMBER_CLASS,

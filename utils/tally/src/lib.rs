@@ -126,7 +126,7 @@ static CAP_WARNING_GIVEN: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 /// Gives the one store. Why: IS-07's files read or change the tallies through it; SNMP reads them.
 pub fn state() -> &'static Mutex<State> {
     static STORE: OnceLock<Mutex<State>> = OnceLock::new();
-    STORE.get_or_init(|| Mutex::new(State { resources_at: wbs_common::now_f64(), ..Default::default() }))
+    STORE.get_or_init(|| Mutex::new(State { resources_at: wbs_common::now_seconds(), ..Default::default() }))
 }
 
 /// Gives the time when this Tap started (UTC (Coordinated Universal Time) seconds).
@@ -134,7 +134,7 @@ pub fn state() -> &'static Mutex<State> {
 /// Why: POST replies give it. A page that sees it change sends all its lamps again.
 pub fn boot() -> f64 {
     static BOOT_TIME: OnceLock<f64> = OnceLock::new();
-    *BOOT_TIME.get_or_init(wbs_common::now_f64)
+    *BOOT_TIME.get_or_init(wbs_common::now_seconds)
 }
 
 /// Tells if somebody hears the tallies: a WebSocket subscriber, the MQTT broker, or the face shown in the last 10
@@ -143,7 +143,7 @@ pub fn boot() -> f64 {
 /// Why: Signal Presence and the parameters work only while somebody hears them (lazy).
 pub fn listened() -> bool {
     let store = state().lock().unwrap();
-    !store.output_senders.is_empty() || wbs_common::now_f64() - store.watched_at < 10.0
+    !store.output_senders.is_empty() || wbs_common::now_seconds() - store.watched_at < 10.0
 }
 
 /// Sets one tally (new or changed), and sends it at once to each subscriber. Gives true when it changed.
@@ -157,7 +157,7 @@ pub fn set(path: &str, label: &str, group: &str, value: Value, from: &'static st
     if path.is_empty() || path.len() > 240 || value.is_null() || value.is_object() || value.is_array() {
         return false;
     }
-    let now = wbs_common::now_f64();
+    let now = wbs_common::now_seconds();
     let mut store = state().lock().unwrap();
     let same = store.tallies.get(path).is_some_and(|tally| tally.value == value && tally.label == label);
     if same {

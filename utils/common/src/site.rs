@@ -138,7 +138,7 @@ fn binary_folder(tap_binary: Option<std::ffi::OsString>, current_executable: Opt
 /// Runs the lookup with the command line, the environment, tap.json and the folders. Why: `init` and found call it.
 fn find(arguments: &[String]) -> Site {
     let executable_folder = binary_folder(std::env::var_os("WBS_TAP_BINARY"), std::env::current_exe().ok());
-    let configured = crate::profile::config().site;
+    let configured = crate::profile::configuration().site;
     resolve(crate::profile::flag_value(arguments, "--site"), &Environment::from_process(), configured.as_deref(), &executable_folder, &data_folder())
 }
 
@@ -149,8 +149,8 @@ pub fn init(arguments: &[String]) {
     let _ = FOUND.get_or_init(|| RwLock::new(find(arguments)));
     let current = found();
     match &current {
-        Site::Dir { path, source } => wbs_log::info("site", &format!("serving the XTM from {} (from {source}){}", path.display(), version_of(&current).and_then(|version| version.xtm_version).map(|xtm_version| format!(", XTM {xtm_version}")).unwrap_or_default())),
-        Site::Off => wbs_log::info("site", "site off: / is the Tap page"),
+        Site::Dir { path, source } => wbs_log::information("site", &format!("serving the XTM from {} (from {source}){}", path.display(), version_of(&current).and_then(|version| version.xtm_version).map(|xtm_version| format!(", XTM {xtm_version}")).unwrap_or_default())),
+        Site::Off => wbs_log::information("site", "site off: / is the Tap page"),
         Site::None => {}
     }
 }

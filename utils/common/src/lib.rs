@@ -43,8 +43,8 @@ pub mod bind;
 /// The connection limit of the servers with a thread for each connection (`ConnectionLimit`).
 pub mod limit;
 
-/// Real-time priority for the 1 millisecond audio threads, with the runaway limit (`rt::promote`, Tap #34).
-pub mod rt;
+/// Real-time priority for the 1 millisecond audio threads, with the runaway limit (`real_time::promote`, Tap #34).
+pub mod real_time;
 
 /// The named thread (`spawn_named`): each thread starts with a name `<module>-<job>`, for the CM444 SPREAD.
 pub mod thread;
@@ -64,12 +64,12 @@ pub mod tap_process;
 // Which modules this Tap carries (the install choice, linux/tap-modules.tsv).
 pub mod modules;
 
-pub use clock::{current_tai_ns, now_f64, TAI_OFFSET_SEC};
-pub use command::{run_cmd, run_cmd_full, which};
+pub use clock::{current_tai_nanoseconds, now_seconds, TAI_OFFSET_SECONDS};
+pub use command::{run_command, run_command_full, which};
 pub use folder::{claim_private_folder, is_private_folder, open_options_without_links, private_base};
 pub use lock::{state_lock, ReentrantLock, ReentrantLockGuard};
 pub use pwdump::parse_pipewire_dump;
-pub use request::pct_decode;
+pub use request::percent_decode;
 pub use thread::spawn_named;
 
 /// Gives the HTTP port (Python: PORT = 8467). WBS_PORT changes it, for a test Tap beside the real one.
@@ -86,7 +86,7 @@ pub fn port() -> u16 {
 ///
 /// The folder is made now and used only when it is private (folder.rs). A default folder that another user holds gives
 /// this user's own `mxl-<user number>` beside it; a WBS_SHM_BASE that is not private is refused.
-pub fn shm_base() -> String {
+pub fn shared_memory_base() -> String {
     let base = match std::env::var("WBS_SHM_BASE") {
         Ok(chosen) if claim_private_folder(std::path::Path::new(&chosen)) => return chosen,
         Ok(_) => std::path::PathBuf::from("/dev/null/mxl"),

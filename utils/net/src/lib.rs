@@ -7,7 +7,7 @@
 //! - join.rs: the multicast join, behind the `receive` gate of the install profile.
 
 mod join;
-pub use join::{join_v4, refused};
+pub use join::{join_multicast_version_4, refused};
 
 use std::net::Ipv4Addr;
 use std::sync::OnceLock;
@@ -37,13 +37,13 @@ pub fn wbs_host_ip() -> &'static str {
 }
 
 /// Gives the IPv4 address of this host as an Ipv4Addr (loopback when there is none). Why: the group calculations.
-pub fn host_v4() -> Ipv4Addr {
+pub fn host_ip_version_4() -> Ipv4Addr {
     wbs_host_ip().parse().unwrap_or(Ipv4Addr::LOCALHOST)
 }
 
 /// Gives the RFC 7273 reference clock: the PTP (Precision Time Protocol) leader (grandmaster identity and domain) when the listener hears one,
 /// else "traceable". Why: each SDP of the Tap has an a=ts-refclk line.
-pub fn refclk(leader: Option<(String, i64)>) -> String {
+pub fn reference_clock(leader: Option<(String, i64)>) -> String {
     match leader {
         Some((grandmaster, domain)) => format!("ptp=IEEE1588-2008:{}:{domain}", grandmaster.to_uppercase().replace(':', "-")),
         None => "ptp=IEEE1588-2008:traceable".into(),
@@ -56,7 +56,7 @@ mod tests {
 
     #[test]
     fn reference_clock_names_the_leader() {
-        assert_eq!(refclk(Some(("00:07:f5:ff:fe:42:06:a2".into(), 44))), "ptp=IEEE1588-2008:00-07-F5-FF-FE-42-06-A2:44");
-        assert_eq!(refclk(None), "ptp=IEEE1588-2008:traceable");
+        assert_eq!(reference_clock(Some(("00:07:f5:ff:fe:42:06:a2".into(), 44))), "ptp=IEEE1588-2008:00-07-F5-FF-FE-42-06-A2:44");
+        assert_eq!(reference_clock(None), "ptp=IEEE1588-2008:traceable");
     }
 }

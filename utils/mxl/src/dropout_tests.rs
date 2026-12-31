@@ -45,7 +45,7 @@ fn a_slip_counts_in_the_header() {
     write_planar(&flow, &[vec![0.0; 48]]);
     assert_eq!(flow.header().underrun_count + flow.header().overrun_count, 0, "the first write starts on the clock");
     // Set the head 0.2 s behind the clock: the next write is late, a gap.
-    let now = clock_position(current_tai_ns(), 48000, 48000);
+    let now = clock_position(current_tai_nanoseconds(), 48000, 48000);
     flow.write_head.store((now + 48000 - 9600) % 48000, Ordering::Release);
     write_planar(&flow, &[vec![0.0; 48]]);
     assert_eq!(flow.header().underrun_count, 1);

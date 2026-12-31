@@ -8,7 +8,7 @@
 //! `blocks.json`; the host gives each file to `declare` at the start. The format is described in the workspace tool
 //! `tools/block_diagrams.py`, which draws the diagrams from the same files.
 
-use crate::params::Param;
+use crate::params::Parameter;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Mutex;
@@ -70,7 +70,7 @@ pub fn declare(text: &str) {
 }
 
 /// The graph of the declared files over the parameters that a protocol serves.
-pub fn graph<'parameters>(parameters: impl Iterator<Item = &'parameters Param>) -> Graph {
+pub fn graph<'parameters>(parameters: impl Iterator<Item = &'parameters Parameter>) -> Graph {
     Graph::of(&declared().lock().unwrap_or_else(|poisoned| poisoned.into_inner()), parameters)
 }
 
@@ -113,11 +113,11 @@ struct Declared<'file> {
 
 impl Graph {
     /// The graph of `files` over `parameters`. A parameter is held by one block only: the first that names it.
-    pub fn of<'parameters>(files: &[Value], parameters: impl Iterator<Item = &'parameters Param>) -> Graph {
-        let mut sorted: Vec<&Param> = parameters.collect();
+    pub fn of<'parameters>(files: &[Value], parameters: impl Iterator<Item = &'parameters Parameter>) -> Graph {
+        let mut sorted: Vec<&Parameter> = parameters.collect();
         sorted.sort_by(|first, second| first.path.cmp(&second.path));
         // the parameters by their pattern, so that each file looks up and does not search
-        let mut patterns: HashMap<String, Vec<&Param>> = HashMap::new();
+        let mut patterns: HashMap<String, Vec<&Parameter>> = HashMap::new();
         for parameter in sorted {
             let pattern: Vec<&str> = parameter.path.split('/').map(|part| if part.parse::<u32>().is_ok() { "N" } else { part }).collect();
             patterns.entry(pattern.join("/")).or_default().push(parameter);
@@ -244,7 +244,7 @@ mod tests {
             {"id": "meter", "label": "METER", "role": "meter"},
             {"id": "bus", "label": "BUS", "role": "mixer"},
         ], "connections": [["level", "meter"], ["level", "bus"]]}]});
-        let parameters = [1, 2].map(|number| Param::boolean("premix", format!("premix/m457/{number}/level"), "LEVEL"));
+        let parameters = [1, 2].map(|number| Parameter::boolean("premix", format!("premix/m457/{number}/level"), "LEVEL"));
         let graph = Graph::of(&[file], parameters.iter());
         let names: Vec<&str> = graph.blocks.iter().map(|block| block.name.as_str()).collect();
         assert_eq!(names, ["M457/level/m457=1", "M457/level/m457=2", "M457/meter/m457=1", "M457/meter/m457=2", "M457/bus"]);

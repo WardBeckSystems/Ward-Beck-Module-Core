@@ -35,7 +35,7 @@
 #[path = "module_controls.rs"]
 pub mod module_controls;
 
-use crate::reply::{json_reply, loads_obj, qs_first, qs_int, Reply};
+use crate::reply::{json_reply, loads_object, query_value, query_integer, Reply};
 use crate::{Plugin, RouteResult};
 use serde_json::{json, Map, Value};
 use crate::rewindle::{self, Change, Who};
@@ -77,7 +77,7 @@ impl Kind {
 
 /// One parameter. Why: a module declares each of its controls as one `Param`.
 #[derive(Clone, Debug)]
-pub struct Param {
+pub struct Parameter {
     /// "faders/3/level": stable, lower case
     pub path: String,
     /// "FADERS 3 · LEVEL": the words of the console
@@ -95,49 +95,49 @@ pub struct Param {
     pub momentary: bool,
 }
 
-impl Param {
+impl Parameter {
     /// Makes a parameter with no read, no write and not on air. Why: the public makers below call it.
-    fn new(module: &'static str, path: impl Into<String>, label: impl Into<String>, kind: Kind) -> Param {
-        Param { path: path.into(), label: label.into(), module, kind, get: None, set: None, on_air: false, momentary: false }
+    fn new(module: &'static str, path: impl Into<String>, label: impl Into<String>, kind: Kind) -> Parameter {
+        Parameter { path: path.into(), label: label.into(), module, kind, get: None, set: None, on_air: false, momentary: false }
     }
     /// Makes a boolean parameter. Why: an on/off key.
-    pub fn boolean(module: &'static str, path: impl Into<String>, label: impl Into<String>) -> Param {
-        Param::new(module, path, label, Kind::Bool)
+    pub fn boolean(module: &'static str, path: impl Into<String>, label: impl Into<String>) -> Parameter {
+        Parameter::new(module, path, label, Kind::Bool)
     }
     /// Makes a number parameter with its range, unit and step. Why: a level or a time.
-    pub fn number(module: &'static str, path: impl Into<String>, label: impl Into<String>, minimum: f64, maximum: f64, unit: &'static str, step: f64) -> Param {
-        Param::new(module, path, label, Kind::Number { min: minimum, max: maximum, unit, step })
+    pub fn number(module: &'static str, path: impl Into<String>, label: impl Into<String>, minimum: f64, maximum: f64, unit: &'static str, step: f64) -> Parameter {
+        Parameter::new(module, path, label, Kind::Number { min: minimum, max: maximum, unit, step })
     }
     /// Makes an enum parameter with its options. Why: a pick from a list.
-    pub fn options(module: &'static str, path: impl Into<String>, label: impl Into<String>, options: &[&str]) -> Param {
-        Param::new(module, path, label, Kind::Enum(options.iter().map(|option| option.to_string()).collect()))
+    pub fn options(module: &'static str, path: impl Into<String>, label: impl Into<String>, options: &[&str]) -> Parameter {
+        Parameter::new(module, path, label, Kind::Enum(options.iter().map(|option| option.to_string()).collect()))
     }
     /// Makes a text parameter. Why: a name or a label.
-    pub fn text(module: &'static str, path: impl Into<String>, label: impl Into<String>) -> Param {
-        Param::new(module, path, label, Kind::Text)
+    pub fn text(module: &'static str, path: impl Into<String>, label: impl Into<String>) -> Parameter {
+        Parameter::new(module, path, label, Kind::Text)
     }
     /// Makes an action parameter (no value). Why: a key that starts something.
-    pub fn action(module: &'static str, path: impl Into<String>, label: impl Into<String>) -> Param {
-        Param::new(module, path, label, Kind::Action)
+    pub fn action(module: &'static str, path: impl Into<String>, label: impl Into<String>) -> Parameter {
+        Parameter::new(module, path, label, Kind::Action)
     }
     /// Sets where to read the value: GET `path` at JSON `pointer`. Why: the registry reads it without a page.
-    pub fn read(mut self, path: &str, pointer: impl Into<String>) -> Param {
+    pub fn read(mut self, path: &str, pointer: impl Into<String>) -> Parameter {
         self.get = Some((path.into(), pointer.into()));
         self
     }
     /// Sets how to write the value: POST `path` with `body` (JSON text, `$v` is the value). Why: `set` uses it.
-    pub fn write(mut self, path: &str, body: impl Into<String>) -> Param {
+    pub fn write(mut self, path: &str, body: impl Into<String>) -> Parameter {
         self.set = Some((path.into(), body.into()));
         self
     }
     /// Marks the parameter as one that can take signal off air. Why: LOGIC needs ARM to drive it.
-    pub fn on_air(mut self) -> Param {
+    pub fn on_air(mut self) -> Parameter {
         self.on_air = true;
         self
     }
     /// Marks a boolean parameter as a hold-to-talk key. Why: a control protocol that keeps a connection (Ember+)
     /// releases the key when the connection that holds it closes, so no microphone stays open.
-    pub fn momentary(mut self) -> Param {
+    pub fn momentary(mut self) -> Parameter {
         self.momentary = true;
         self
     }
@@ -233,7 +233,7 @@ impl Param {
 /// Why: IS-07, IS-12 and the API card read the registry through it.
 #[derive(Clone, Debug)]
 pub struct Entry {
-    pub param: Param,
+    pub param: Parameter,
     pub value: Value,
     pub rev: u64,
 }
@@ -241,7 +241,7 @@ pub struct Entry {
 /// The registry state: the parameters, their values and revisions. Why: one lock holds it all.
 #[derive(Default)]
 struct Registry {
-    parameters: Vec<Param>,
+    parameters: Vec<Parameter>,
     index: HashMap<String, usize>,
     values: Vec<Value>,
     revisions: Vec<u64>,
@@ -286,7 +286,7 @@ fn registry() -> MutexGuard<'static, Registry> {
 
 /// Declares the parameters of a module (at plug time). For a path declared two times, the first stays.
 /// Why: each module calls it from its `plug()`.
-pub fn declare(list: Vec<Param>) {
+pub fn declare(list: Vec<Parameter>) {
     let mut registry = registry();
     for parameter in list {
         if parameter.path.is_empty() || registry.index.contains_key(&parameter.path) {
@@ -323,10 +323,10 @@ fn intern(text: &str) -> &'static str {
     interned
 }
 
-impl Param {
+impl Parameter {
     /// Makes a parameter from its JSON (`Param::json`). None when the JSON has no path or kind.
     /// Why: `declared_from` of another process gives its parameters as JSON.
-    pub fn from_json(json: &Value) -> Option<Param> {
+    pub fn from_json(json: &Value) -> Option<Parameter> {
         let text_of = |key: &str| json.get(key).and_then(Value::as_str);
         let number_of = |key: &str| json.get(key).and_then(Value::as_f64).unwrap_or(0.0);
         let kind = match text_of("kind")? {
@@ -345,7 +345,7 @@ impl Param {
         let pair = |key: &str, field: &str| {
             json.get(key).and_then(|pair_object| Some((pair_object.get("path")?.as_str()?.to_string(), pair_object.get(field)?.as_str()?.to_string())))
         };
-        Some(Param {
+        Some(Parameter {
             path: text_of("path")?.to_string(),
             label: text_of("label").unwrap_or("").to_string(),
             module: intern(text_of("module").unwrap_or("")),
@@ -636,17 +636,17 @@ pub fn set(path: &str, value: &Value) -> Result<Value, String> {
 ///
 /// Why: the API card and LOGIC read the list. The whole list is 2.5 MB (XTM #42); LOGIC reads it in pages.
 pub fn status(query: &str) -> Result<Value, String> {
-    let since_rev = qs_int(query, "since", 0)?.max(0) as u64;
-    let module = qs_first(query, "module");
-    let under = qs_first(query, "path");
-    let limit = qs_int(query, "limit", 0)?.max(0) as usize;
-    let from = qs_int(query, "from", 0)?.max(0) as usize;
+    let since_rev = query_integer(query, "since", 0)?.max(0) as u64;
+    let module = query_value(query, "module");
+    let under = query_value(query, "path");
+    let limit = query_integer(query, "limit", 0)?.max(0) as usize;
+    let from = query_integer(query, "from", 0)?.max(0) as usize;
     // The delta of a mirror (?since=rev&mirror=1) is another process keeping itself in step (host racks/params.rs,
     // each 250 milliseconds), not someone looking: it is no want. Why: the IS-07 parameter loop syncs its mirror for ever, so each
     // delta held the registry at its quick rate, a full read of every module's GET (signal presence, engine …) 4 times
     // a second on an idle Tap (Ward-Beck-Audio-Tap#38). A mirror with a listener asks with its own want (GET ?limit=1).
     // Any other delta (the XTM's LOGIC reads ?since=rev while it shows) still wants the quick rate.
-    if qs_first(query, "mirror").is_none() {
+    if query_value(query, "mirror").is_none() {
         want();
     }
     let registry = registry();
@@ -696,13 +696,13 @@ impl Plugin for ParameterService {
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         match path {
             // Each plugin, its endpoints and its devices (the catalogue of the registry); ?plugin=NAME: only that one.
-            "/api/plugins" => Some(Ok(json_reply(&crate::catalogue(qs_first(query, "plugin").as_deref())))),
+            "/api/plugins" => Some(Ok(json_reply(&crate::catalogue(query_value(query, "plugin").as_deref())))),
             _ => (path == "/api/params").then(|| status(query).map(|status| json_reply(&status))),
         }
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/params").then(|| {
-            let request = loads_obj(body)?;
+            let request = loads_object(body)?;
             let parameter_path = request.get("path").and_then(Value::as_str).ok_or("POST /api/params wants {path, value}")?;
             let wanted = request.get("value").cloned().unwrap_or(Value::Null);
             let answer = set(parameter_path, &wanted)?;
@@ -717,40 +717,40 @@ mod tests {
 
     #[test]
     fn a_parameter_goes_through_json() {
-        let level = Param::number("t", "t/9/level", "T 9 · LEVEL", -80.0, 0.0, "dB", 0.1).read("/api/t", "/channels/8/level_db").write("/api/t", r#"{"ch": 9, "level_db": $v}"#).on_air();
-        let copy = Param::from_json(&level.json(&Value::Null, 0)).unwrap();
+        let level = Parameter::number("t", "t/9/level", "T 9 · LEVEL", -80.0, 0.0, "dB", 0.1).read("/api/t", "/channels/8/level_db").write("/api/t", r#"{"ch": 9, "level_db": $v}"#).on_air();
+        let copy = Parameter::from_json(&level.json(&Value::Null, 0)).unwrap();
         assert_eq!(
             (copy.path.as_str(), copy.module, copy.kind.clone(), copy.get.clone(), copy.set.clone(), copy.on_air),
             (level.path.as_str(), level.module, level.kind.clone(), level.get.clone(), level.set.clone(), true)
         );
-        let mode = Param::options("t", "t/9/mode", "T 9 · MODE", &["A", "B"]);
-        assert_eq!(Param::from_json(&mode.json(&Value::Null, 0)).unwrap().kind, Kind::Enum(vec!["A".into(), "B".into()]));
+        let mode = Parameter::options("t", "t/9/mode", "T 9 · MODE", &["A", "B"]);
+        assert_eq!(Parameter::from_json(&mode.json(&Value::Null, 0)).unwrap().kind, Kind::Enum(vec!["A".into(), "B".into()]));
     }
 
     #[test]
     fn body_and_coerce() {
-        let level = Param::number("t", "t/1/level", "T 1 · LEVEL", -80.0, 0.0, "dB", 0.1).read("/api/t", "/channels/0/level_db").write("/api/t", r#"{"ch": 1, "level_db": $v}"#);
+        let level = Parameter::number("t", "t/1/level", "T 1 · LEVEL", -80.0, 0.0, "dB", 0.1).read("/api/t", "/channels/0/level_db").write("/api/t", r#"{"ch": 1, "level_db": $v}"#);
         assert_eq!(level.body(&json!(-12.345)).unwrap().1, json!({"ch": 1, "level_db": -12.345}));
         assert_eq!(level.body(&json!(9)).unwrap().1["level_db"], json!(0.0));
         assert_eq!(level.coerce(&json!(-12.345)), json!(-12.35));
-        let on = Param::boolean("t", "t/1/on", "T 1 · ON").write("/api/t", r#"{"ch": 1, "on": $v}"#);
+        let on = Parameter::boolean("t", "t/1/on", "T 1 · ON").write("/api/t", r#"{"ch": 1, "on": $v}"#);
         assert_eq!(on.body(&json!(1)).unwrap().1, json!({"ch": 1, "on": true}));
         assert_eq!(on.coerce(&json!(0)), json!(false));
-        let mode = Param::options("t", "t/mode", "T · MODE", &["a", "b"]).write("/api/t", r#"{"mode": $v}"#);
+        let mode = Parameter::options("t", "t/mode", "T · MODE", &["a", "b"]).write("/api/t", r#"{"mode": $v}"#);
         assert!(mode.body(&json!("c")).is_err());
         assert_eq!(mode.body(&json!("b")).unwrap().1, json!({"mode": "b"}));
-        let go = Param::action("t", "t/go", "T · GO").write("/api/t", r#"{"go": true}"#);
+        let go = Parameter::action("t", "t/go", "T · GO").write("/api/t", r#"{"go": true}"#);
         assert_eq!(go.body(&Value::Null).unwrap().1, json!({"go": true}));
-        assert!(Param::text("t", "t/x", "X").body(&json!("y")).is_err());
-        let whole = Param::number("t", "t/n", "T · N", 0.0, 10.0, "", 1.0).write("/api/t", r#"{"n": $v}"#);
+        assert!(Parameter::text("t", "t/x", "X").body(&json!("y")).is_err());
+        let whole = Parameter::number("t", "t/n", "T · N", 0.0, 10.0, "", 1.0).write("/api/t", r#"{"n": $v}"#);
         assert_eq!(whole.body(&json!(3.4)).unwrap().1.to_string(), r#"{"n":3}"#);
     }
 
     #[test]
     fn values_change_with_a_revision() {
         declare(vec![
-            Param::number("rt", "rt/1/level", "RT 1 · LEVEL", -80.0, 0.0, "dB", 0.1).read("/api/rt", "/channels/0/level_db"),
-            Param::boolean("rt", "rt/1/on", "RT 1 · ON").read("/api/rt", "/channels/0/on"),
+            Parameter::number("rt", "rt/1/level", "RT 1 · LEVEL", -80.0, 0.0, "dB", 0.1).read("/api/rt", "/channels/0/level_db"),
+            Parameter::boolean("rt", "rt/1/on", "RT 1 · ON").read("/api/rt", "/channels/0/on"),
         ]);
         let tap = Who::named("tap");
         assert_eq!(apply("/api/rt", &json!({"channels": [{"level_db": -6.0, "on": true}]}), &tap), 2);
@@ -769,8 +769,8 @@ mod tests {
     #[test]
     fn a_change_goes_into_the_log_with_its_client() {
         declare(vec![
-            Param::number("rw", "rw/1/level", "RW 1 · LEVEL", -80.0, 0.0, "dB", 0.1).read("/api/rw", "/level").write("/api/rw", r#"{"level": $v}"#),
-            Param::number("rw", "rw/1/meter", "RW 1 · METER", -80.0, 0.0, "dB", 0.1).read("/api/rw", "/meter"),
+            Parameter::number("rw", "rw/1/level", "RW 1 · LEVEL", -80.0, 0.0, "dB", 0.1).read("/api/rw", "/level").write("/api/rw", r#"{"level": $v}"#),
+            Parameter::number("rw", "rw/1/meter", "RW 1 · METER", -80.0, 0.0, "dB", 0.1).read("/api/rw", "/meter"),
         ]);
         let of = |path: &str| rewindle::log().changes.iter().filter(|change| change.path == path).cloned().collect::<Vec<_>>();
         apply("/api/rw", &json!({"level": -12.0, "meter": -20.0}), &Who::named("tap"));
@@ -791,7 +791,7 @@ mod tests {
 
     #[test]
     fn a_path_gives_only_the_parameters_under_it() {
-        declare(["up/1/on", "up/1/eq/on", "up/10/on", "up/2/on"].iter().map(|path| Param::boolean("up", path.to_string(), "UP")).collect());
+        declare(["up/1/on", "up/1/eq/on", "up/10/on", "up/2/on"].iter().map(|path| Parameter::boolean("up", path.to_string(), "UP")).collect());
         let of = |query: &str| status(query).unwrap()["params"].as_array().unwrap().iter().map(|parameter| parameter["path"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         assert_eq!(of("module=up&path=up/1"), ["up/1/on", "up/1/eq/on"]);
         assert_eq!(of("module=up&path=up/2,up/10"), ["up/10/on", "up/2/on"]);
@@ -801,7 +801,7 @@ mod tests {
 
     #[test]
     fn a_limit_pages_the_list_and_more_brings_the_rest() {
-        declare((0..1200).map(|number| Param::boolean("pg", format!("pg/{number}/on"), format!("PG {number} · ON"))).collect());
+        declare((0..1200).map(|number| Parameter::boolean("pg", format!("pg/{number}/on"), format!("PG {number} · ON"))).collect());
         let (mut from, mut seen, mut pages) = (0u64, std::collections::BTreeSet::new(), 0);
         loop {
             let page = status(&format!("module=pg&limit=500&from={from}")).unwrap();

@@ -28,7 +28,7 @@
 
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
-use wbs_plugin::params::{Kind as ParameterKind, Param};
+use wbs_plugin::params::{Kind as ParameterKind, Parameter};
 
 use crate::classes::{ids, property, registry};
 use crate::methods::{call_monitor_method, failure, fire_action, get_control_class, get_datatype, no_method, Changes};
@@ -83,7 +83,7 @@ pub enum Kind {
     ClassManager,
     Endpoint { path: String, get: bool, post: bool },
     /// One parameter of the Tap's registry.
-    Param(Box<Param>),
+    Param(Box<Parameter>),
     /// A BCP-008 status monitor of the bcp008 module (its key there).
     Monitor(String),
 }
@@ -92,7 +92,7 @@ pub enum Kind {
 ///
 /// Why: the device keeps its objects by oid. SNMP and Ember+ read the same objects.
 #[derive(Clone, Debug)]
-pub struct Obj {
+pub struct ModelObject {
     pub oid: u32,
     pub class_id: Vec<i64>,
     pub role: String,
@@ -117,11 +117,11 @@ pub trait Host {
     /// Tells if control from the network is allowed (Post on an endpoint).
     fn control(&self) -> bool;
     /// Gives a parameter's value now (the registry's).
-    fn param_value(&self, _path: &str) -> Value {
+    fn parameter_value(&self, _path: &str) -> Value {
         Value::Null
     }
     /// Sets a parameter (through its module's POST), and gives the module's answer.
-    fn param_set(&self, path: &str, _value: &Value) -> Result<Value, String> {
+    fn parameter_set(&self, path: &str, _value: &Value) -> Result<Value, String> {
         Err(format!("no parameter {path}"))
     }
     /// Gives a BCP-008 monitor now: {"props": {"3p1": …}, "touchpoints": […]} (Null: gone).
@@ -147,7 +147,7 @@ pub struct Device {
     pub uuid: String,
     pub serial: String,
     pub version: String,
-    pub objs: BTreeMap<u32, Obj>,
+    pub objects: BTreeMap<u32, ModelObject>,
     /// BCP-008 monitors: key → oid, kept while the Tap runs (a monitor that goes and comes back has its oid again).
     pub monitor_oids: BTreeMap<String, u32>,
 }
@@ -165,7 +165,7 @@ impl Device {
     ///
     /// Why: IS-12 (its server.rs) builds one device for each plugin; SNMP and Ember+ build the same.
     pub fn new(module: &str, uuid: &str, serial: &str, version: &str, paths: &[(&str, bool, bool)]) -> Device {
-        let make_object = |oid: u32, class: &[i64], role: &str, owner: Option<u32>, description: String, kind: Kind| Obj {
+        let make_object = |oid: u32, class: &[i64], role: &str, owner: Option<u32>, description: String, kind: Kind| ModelObject {
             oid, class_id: class.to_vec(), role: role.into(), owner, description, kind, user_label: None, enabled: true,
             extra: BTreeMap::new(), last_result: Value::Null,
         };
@@ -188,16 +188,16 @@ impl Device {
         objects.insert(1, make_object(1, &[1, 1], "root", None, format!("{module}: a Ward-Beck Audio Tap module"), Kind::Block(members)));
         objects.insert(2, make_object(2, &[1, 3, 1], "DeviceManager", Some(1), "Device manager".into(), Kind::DeviceManager));
         objects.insert(3, make_object(3, &[1, 3, 2], "ClassManager", Some(1), "Class manager".into(), Kind::ClassManager));
-        Device { module: module.into(), uuid: uuid.into(), serial: serial.into(), version: version.into(), objs: objects, monitor_oids: BTreeMap::new() }
+        Device { module: module.into(), uuid: uuid.into(), serial: serial.into(), version: version.into(), objects, monitor_oids: BTreeMap::new() }
     }
 
     /// Adds one object for each parameter, after the API (Application Programming Interface) blocks (each with its own role: the path, "/" as "-").
     ///
     /// Why: each parameter of the module is an IS-12 object.
-    pub fn add_params(&mut self, params: &[Param]) {
+    pub fn add_parameters(&mut self, params: &[Parameter]) {
         // The oid of a monitor that went stays its own.
-        let mut oid = self.objs.keys().chain(self.monitor_oids.values()).max().copied().unwrap_or(3) + 1;
-        let mut roles: Vec<String> = self.objs.values().map(|object| object.role.clone()).collect();
+        let mut oid = self.objects.keys().chain(self.monitor_oids.values()).max().copied().unwrap_or(3) + 1;
+        let mut roles: Vec<String> = self.objects.values().map(|object| object.role.clone()).collect();
         let mut added = Vec::new();
         for parameter in params {
             let base = parameter.path.replace(['/', '.'], "-");
@@ -208,33 +208,33 @@ impl Device {
                 suffix += 1;
             }
             roles.push(role.clone());
-            self.objs.insert(oid, Obj {
+            self.objects.insert(oid, ModelObject {
                 oid, class_id: parameter_class(parameter).to_vec(), role, owner: Some(1), description: parameter.label.clone(), kind: Kind::Param(Box::new(parameter.clone())),
                 user_label: None, enabled: true, extra: BTreeMap::new(), last_result: Value::Null,
             });
             added.push(oid);
             oid += 1;
         }
-        if let Some(Obj { kind: Kind::Block(members), .. }) = self.objs.get_mut(&1) {
+        if let Some(ModelObject { kind: Kind::Block(members), .. }) = self.objects.get_mut(&1) {
             members.extend(added);
         }
     }
 
     /// Gives each parameter object (not the actions): (oid, its path). Why: the watcher reads their values.
-    pub fn param_oids(&self) -> Vec<(u32, String)> {
-        self.objs.values().filter_map(|object| match &object.kind { Kind::Param(parameter) if parameter.kind != ParameterKind::Action => Some((object.oid, parameter.path.clone())), _ => None }).collect()
+    pub fn parameter_oids(&self) -> Vec<(u32, String)> {
+        self.objects.values().filter_map(|object| match &object.kind { Kind::Param(parameter) if parameter.kind != ParameterKind::Action => Some((object.oid, parameter.path.clone())), _ => None }).collect()
     }
 
     /// Gives an object's NcBlockMemberDescriptor. Why: the block methods give it.
-    pub(crate) fn member_descriptor(&self, object: &Obj) -> Value {
+    pub(crate) fn member_descriptor(&self, object: &ModelObject) -> Value {
         json!({"description": object.description, "role": object.role, "oid": object.oid, "constantOid": true, "classId": object.class_id,
                "userLabel": object.user_label, "owner": object.owner.unwrap_or(0)})
     }
 
     /// Gives the members of block `oid`. Why: the block methods walk them.
-    pub(crate) fn members(&self, oid: u32) -> Vec<&Obj> {
-        match self.objs.get(&oid).map(|object| &object.kind) {
-            Some(Kind::Block(member_oids)) => member_oids.iter().filter_map(|member_oid| self.objs.get(member_oid)).collect(),
+    pub(crate) fn members(&self, oid: u32) -> Vec<&ModelObject> {
+        match self.objects.get(&oid).map(|object| &object.kind) {
+            Some(Kind::Block(member_oids)) => member_oids.iter().filter_map(|member_oid| self.objects.get(member_oid)).collect(),
             _ => Vec::new(),
         }
     }
@@ -242,7 +242,7 @@ impl Device {
     /// Gives the members of block `oid` (and of the blocks inside, when `recurse`) that `keep` accepts.
     ///
     /// Why: GetMemberDescriptors and the Find methods use it.
-    pub(crate) fn find(&self, oid: u32, recurse: bool, keep: &dyn Fn(&Obj) -> bool) -> Vec<Value> {
+    pub(crate) fn find(&self, oid: u32, recurse: bool, keep: &dyn Fn(&ModelObject) -> bool) -> Vec<Value> {
         let mut out = Vec::new();
         for member in self.members(oid) {
             if keep(member) {
@@ -259,7 +259,7 @@ impl Device {
     ///
     /// Why: Get (1m1), the notifications and the walk read each property through it.
     pub fn get(&self, oid: u32, id: (u32, u32), host: &dyn Host) -> Result<Value, (u16, String)> {
-        let object = self.objs.get(&oid).ok_or((st::BAD_OID, "no such oid".to_string()))?;
+        let object = self.objects.get(&oid).ok_or((st::BAD_OID, "no such oid".to_string()))?;
         let key = format!("{}p{}", id.0, id.1);
         if let Some(value) = object.extra.get(&key) {
             return Ok(value.clone());
@@ -294,7 +294,7 @@ impl Device {
             ((2, 1), Kind::Block(_)) | ((2, 1), Kind::Endpoint { .. }) | ((2, 1), Kind::Param(_)) => json!(object.enabled),
             ((3, 1), Kind::Param(parameter)) => json!(parameter.path),
             ((3, 2), Kind::Param(parameter)) => json!(parameter.label),
-            ((3, 3), Kind::Param(parameter)) if parameter.kind != ParameterKind::Action => host.param_value(&parameter.path),
+            ((3, 3), Kind::Param(parameter)) if parameter.kind != ParameterKind::Action => host.parameter_value(&parameter.path),
             ((3, 4), Kind::Param(parameter)) => json!(parameter.on_air),
             ((3, 5), Kind::Param(parameter)) => match &parameter.kind {
                 ParameterKind::Number { min, .. } => json!(min),
@@ -346,7 +346,7 @@ impl Device {
     ///
     /// Why: Set (1m2) on a writable property (userLabel, enabled, a monitor setting).
     pub fn set(&mut self, oid: u32, id: (u32, u32), value: &Value) -> Result<bool, (u16, String)> {
-        let object = self.objs.get(&oid).ok_or((st::BAD_OID, "no such oid".to_string()))?;
+        let object = self.objects.get(&oid).ok_or((st::BAD_OID, "no such oid".to_string()))?;
         let descriptor = property(&object.class_id, id).ok_or((st::PROPERTY_NI, format!("no property {}p{}", id.0, id.1)))?;
         if descriptor["isReadOnly"] == true {
             return Err((st::READONLY, format!("{} is read only", descriptor["name"].as_str().unwrap_or("?"))));
@@ -360,7 +360,7 @@ impl Device {
         if !ok {
             return Err((st::PARAMETER, format!("{} wants {}", descriptor["name"].as_str().unwrap_or("?"), descriptor["typeName"])));
         }
-        let object = self.objs.get_mut(&oid).unwrap();
+        let object = self.objects.get_mut(&oid).unwrap();
         let changed = match id {
             (1, 6) => {
                 let new_value = value.as_str().map(String::from);
@@ -388,7 +388,7 @@ impl Device {
     /// Why: session.rs calls it for each command of a frame. It only matches the method identifier (and, where one
     /// identifier means different things, the object's kind) and calls that method's function (methods.rs).
     pub fn invoke(&mut self, oid: u32, method: (u32, u32), arguments: &Value, host: &dyn Host) -> (Value, Changes) {
-        let Some(object) = self.objs.get(&oid).cloned() else { return failure((st::BAD_OID, format!("oid {oid} not found"))) };
+        let Some(object) = self.objects.get(&oid).cloned() else { return failure((st::BAD_OID, format!("oid {oid} not found"))) };
         let answer = match (method, &object.kind) {
             ((1, 1), _) => self.get_property(oid, arguments, host),
             ((1, 2), _) => self.set_property(&object, arguments, host),
@@ -417,8 +417,8 @@ impl Device {
     ///
     /// Why: the monitors follow the bcp008 module's list as it changes.
     pub fn sync_monitors(&mut self, list: &[Value]) -> Vec<u32> {
-        let mut next = self.objs.keys().chain(self.monitor_oids.values()).max().copied().unwrap_or(3) + 1;
-        let before: BTreeMap<u32, Vec<u32>> = self.objs.values().filter_map(|object| match &object.kind { Kind::Block(members) => Some((object.oid, members.clone())), _ => None }).collect();
+        let mut next = self.objects.keys().chain(self.monitor_oids.values()).max().copied().unwrap_or(3) + 1;
+        let before: BTreeMap<u32, Vec<u32>> = self.objects.values().filter_map(|object| match &object.kind { Kind::Block(members) => Some((object.oid, members.clone())), _ => None }).collect();
         let mut wanted: BTreeMap<String, Vec<u32>> = BTreeMap::new();
         let mut keep: Vec<u32> = Vec::new();
         for monitor_entry in list {
@@ -428,15 +428,15 @@ impl Device {
                 continue;
             }
             // The group's block: role = the group.
-            let block = match self.objs.values().find(|object| object.owner == Some(1) && object.role == group && matches!(object.kind, Kind::Block(_))) {
+            let block = match self.objects.values().find(|object| object.owner == Some(1) && object.role == group && matches!(object.kind, Kind::Block(_))) {
                 Some(block_object) => block_object.oid,
                 None => {
                     let block_oid = *self.monitor_oids.entry(format!("block:{group}")).or_insert_with(|| { next += 1; next - 1 });
-                    self.objs.insert(block_oid, Obj {
+                    self.objects.insert(block_oid, ModelObject {
                         oid: block_oid, class_id: vec![1, 1], role: group.to_string(), owner: Some(1), description: format!("BCP-008 status monitors: {group}"),
                         kind: Kind::Block(Vec::new()), user_label: None, enabled: true, extra: BTreeMap::new(), last_result: Value::Null,
                     });
-                    if let Some(Obj { kind: Kind::Block(root_members), .. }) = self.objs.get_mut(&1) {
+                    if let Some(ModelObject { kind: Kind::Block(root_members), .. }) = self.objects.get_mut(&1) {
                         root_members.push(block_oid);
                     }
                     block_oid
@@ -445,8 +445,8 @@ impl Device {
             let oid = *self.monitor_oids.entry(key.to_string()).or_insert_with(|| { next += 1; next - 1 });
             let role = monitor_entry["role"].as_str().unwrap_or(key).replace('.', "-");
             let label = monitor_entry["label"].as_str().unwrap_or(key).to_string();
-            let user_label = self.objs.get(&oid).and_then(|object| object.user_label.clone());
-            self.objs.insert(oid, Obj {
+            let user_label = self.objects.get(&oid).and_then(|object| object.user_label.clone());
+            self.objects.insert(oid, ModelObject {
                 oid, class_id, role, owner: Some(block), description: label, kind: Kind::Monitor(key.to_string()),
                 user_label, enabled: true, extra: BTreeMap::new(), last_result: Value::Null,
             });
@@ -454,27 +454,27 @@ impl Device {
             keep.push(oid);
         }
         // Monitors that went: out of the tree (their oid is kept for their return).
-        let gone: Vec<u32> = self.objs.values().filter(|object| matches!(object.kind, Kind::Monitor(_)) && !keep.contains(&object.oid)).map(|object| object.oid).collect();
+        let gone: Vec<u32> = self.objects.values().filter(|object| matches!(object.kind, Kind::Monitor(_)) && !keep.contains(&object.oid)).map(|object| object.oid).collect();
         for gone_oid in gone {
-            self.objs.remove(&gone_oid);
+            self.objects.remove(&gone_oid);
         }
-        let blocks: Vec<(u32, String)> = self.objs.values().filter(|object| object.owner == Some(1) && object.oid != 1 && matches!(object.kind, Kind::Block(_))).map(|object| (object.oid, object.role.clone())).collect();
+        let blocks: Vec<(u32, String)> = self.objects.values().filter(|object| object.owner == Some(1) && object.oid != 1 && matches!(object.kind, Kind::Block(_))).map(|object| (object.oid, object.role.clone())).collect();
         for (block_oid, group) in blocks {
-            if let Some(Obj { kind: Kind::Block(members), .. }) = self.objs.get_mut(&block_oid) {
+            if let Some(ModelObject { kind: Kind::Block(members), .. }) = self.objects.get_mut(&block_oid) {
                 *members = wanted.remove(&group).unwrap_or_default();
             }
         }
-        self.objs.values().filter_map(|object| match &object.kind { Kind::Block(members) if before.get(&object.oid) != Some(members) => Some(object.oid), _ => None }).collect()
+        self.objects.values().filter_map(|object| match &object.kind { Kind::Block(members) if before.get(&object.oid) != Some(members) => Some(object.oid), _ => None }).collect()
     }
 
     /// Gives each monitor object: (oid, its key). Why: the watcher and session.rs map properties to oids.
     pub fn monitor_keys(&self) -> Vec<(u32, String)> {
-        self.objs.values().filter_map(|object| match &object.kind { Kind::Monitor(key) => Some((object.oid, key.clone())), _ => None }).collect()
+        self.objects.values().filter_map(|object| match &object.kind { Kind::Monitor(key) => Some((object.oid, key.clone())), _ => None }).collect()
     }
 
     /// Gives each oid that shows a live value: the endpoints with a GET. Why: the watcher reads them.
     pub fn live_oids(&self) -> Vec<(u32, String)> {
-        self.objs
+        self.objects
             .values()
             .filter_map(|object| match &object.kind {
                 Kind::Endpoint { path, get: true, .. } => Some((object.oid, path.clone())),
@@ -490,12 +490,12 @@ impl Device {
         summary.insert("uuid".into(), json!(self.uuid));
         summary.insert(
             "blocks".into(),
-            json!(self.objs.values().filter_map(|object| match &object.kind {
+            json!(self.objects.values().filter_map(|object| match &object.kind {
                 Kind::Endpoint { path, get, post } => Some(json!({"oid": object.oid, "role": object.role, "path": path, "get": get, "post": post, "label": object.user_label})),
                 _ => None,
             }).collect::<Vec<_>>()),
         );
-        summary.insert("params".into(), json!(self.objs.values().filter(|object| matches!(object.kind, Kind::Param(_))).count()));
+        summary.insert("params".into(), json!(self.objects.values().filter(|object| matches!(object.kind, Kind::Param(_))).count()));
         summary
     }
 }
@@ -553,10 +553,10 @@ mod tests {
         fn control(&self) -> bool {
             self.1
         }
-        fn param_value(&self, _path: &str) -> Value {
+        fn parameter_value(&self, _path: &str) -> Value {
             self.0.lock().unwrap().clone()
         }
-        fn param_set(&self, _path: &str, value: &Value) -> Result<Value, String> {
+        fn parameter_set(&self, _path: &str, value: &Value) -> Result<Value, String> {
             *self.0.lock().unwrap() = value.clone();
             Ok(json!({}))
         }
@@ -565,12 +565,12 @@ mod tests {
     #[test]
     fn a_parameter_is_an_object_read_and_set_under_control() {
         let mut device = coms_device();
-        device.add_params(&[
-            Param::number("coms", "coms/talkback/level", "M451 · LEVEL", -20.0, 10.0, "dB", 0.5).read("/api/coms", "/level_db").write("/api/coms", r#"{"level_db": $v}"#),
-            Param::action("coms", "coms/talkback/all/on", "M451 · ALL ON").write("/api/coms", r#"{"all": true}"#),
+        device.add_parameters(&[
+            Parameter::number("coms", "coms/talkback/level", "M451 · LEVEL", -20.0, 10.0, "dB", 0.5).read("/api/coms", "/level_db").write("/api/coms", r#"{"level_db": $v}"#),
+            Parameter::action("coms", "coms/talkback/all/on", "M451 · ALL ON").write("/api/coms", r#"{"all": true}"#),
         ]);
-        assert_eq!(device.objs[&6].role, "coms-talkback-level");
-        assert_eq!(device.objs[&6].class_id, NUMBER_CLASS.to_vec());
+        assert_eq!(device.objects[&6].role, "coms-talkback-level");
+        assert_eq!(device.objects[&6].class_id, NUMBER_CLASS.to_vec());
         let host = ParameterHost(std::sync::Mutex::new(json!(-3.0)), false);
         let (reply, _) = device.invoke(6, (1, 1), &json!({"id": {"level": 3, "index": 3}}), &host);
         assert_eq!(reply["value"], -3.0);
@@ -589,7 +589,7 @@ mod tests {
         let (reply, _) = device.invoke(1, (2, 1), &json!({}), &host);
         assert_eq!(reply["value"].as_array().unwrap().len(), 6);
         assert_eq!(class_name(&STRING_CLASS), "WbsStringParameter");
-        assert_eq!(device.param_oids(), vec![(6, "coms/talkback/level".to_string())]);
+        assert_eq!(device.parameter_oids(), vec![(6, "coms/talkback/level".to_string())]);
     }
 
     struct MonitorHost(std::sync::Mutex<Vec<String>>);
@@ -688,7 +688,7 @@ mod tests {
     #[test]
     fn each_method_identifier_reaches_its_own_method() {
         let mut device = coms_device();
-        device.add_params(&[Param::action("coms", "coms/talkback/all/on", "M451 · ALL ON").write("/api/coms", r#"{"all": true}"#)]);
+        device.add_parameters(&[Parameter::action("coms", "coms/talkback/all/on", "M451 · ALL ON").write("/api/coms", r#"{"all": true}"#)]);
         let host = ParameterHost(std::sync::Mutex::new(Value::Null), true);
         // Object 1: the root block; 2: the device manager; 3: the class manager; 4 and 5: endpoints; 6: an action.
         let members = json!({"id": {"level": 2, "index": 2}, "index": 0});

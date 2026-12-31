@@ -75,7 +75,7 @@ impl FlowClock {
             return None;
         }
         // These frames end now. Their place is immediately behind the clock's ring position.
-        let now = clock_position(current_tai_ns(), sample_rate, ring_length);
+        let now = clock_position(current_tai_nanoseconds(), sample_rate, ring_length);
         let want = (now + ring_length - frame_count % ring_length) % ring_length;
         let ahead = (head as i64 - want as i64).rem_euclid(ring_length as i64);
         let behind = ring_length as i64 - ahead;

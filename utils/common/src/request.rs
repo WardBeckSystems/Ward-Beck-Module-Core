@@ -52,7 +52,7 @@ impl Head {
     /// Splits the target into (path decoded, query as sent). Why: each router matches on the decoded path.
     pub fn path_query(&self) -> (String, &str) {
         let (path, query) = self.target.split_once('?').unwrap_or((self.target.as_str(), ""));
-        (pct_decode(path), query)
+        (percent_decode(path), query)
     }
 }
 
@@ -132,7 +132,7 @@ pub fn refuse_too_large<Writer: Write>(writer: &mut Writer) {
 /// Why: a path can hold any byte encoded. A decoder that slices the text panics when the two characters after "%" are
 /// not two bytes ("/%aé"). This is the one decoder of the Tap: the module servers, RTSP (Real Time Streaming Protocol) and
 /// RAVENNA (RAVENNA audio-over-IP technology) use it.
-pub fn pct_decode(text: &str) -> String {
+pub fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let hexadecimal = |byte: u8| (byte as char).to_digit(16);
     let mut out = Vec::with_capacity(bytes.len());
@@ -159,16 +159,16 @@ mod tests {
 
     #[test]
     fn decodes_by_bytes() {
-        assert_eq!(pct_decode("Stage%20A%2F1"), "Stage A/1");
-        assert_eq!(pct_decode("50%"), "50%");
-        assert_eq!(pct_decode("%4"), "%4");
-        assert_eq!(pct_decode("a%41"), "aA", "an escape at the very end");
-        assert_eq!(pct_decode("%41"), "A");
-        assert_eq!(pct_decode("/%aé"), "/%aé", "a split UTF-8 escape: no panic, kept as it is");
-        assert_eq!(pct_decode("%é"), "%é");
-        assert_eq!(pct_decode("%C3%A9"), "é");
-        assert_eq!(pct_decode("%ff"), "\u{fffd}");
-        assert_eq!(pct_decode("a+b"), "a+b");
+        assert_eq!(percent_decode("Stage%20A%2F1"), "Stage A/1");
+        assert_eq!(percent_decode("50%"), "50%");
+        assert_eq!(percent_decode("%4"), "%4");
+        assert_eq!(percent_decode("a%41"), "aA", "an escape at the very end");
+        assert_eq!(percent_decode("%41"), "A");
+        assert_eq!(percent_decode("/%aé"), "/%aé", "a split UTF-8 escape: no panic, kept as it is");
+        assert_eq!(percent_decode("%é"), "%é");
+        assert_eq!(percent_decode("%C3%A9"), "é");
+        assert_eq!(percent_decode("%ff"), "\u{fffd}");
+        assert_eq!(percent_decode("a+b"), "a+b");
     }
 
     #[test]

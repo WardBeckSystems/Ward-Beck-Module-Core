@@ -53,7 +53,7 @@ pub fn device_id(host: &str, module: &str) -> String {
 
 /// Gives the IS-12 WebSocket URL of a module's device. Why: the device's control, SNMP and Ember+ give it.
 pub fn href(module: &str) -> String {
-    format!("ws://{}:{}/x-nmos/ncp/v1.0/{module}", wbs_net::host_v4(), port())
+    format!("ws://{}:{}/x-nmos/ncp/v1.0/{module}", wbs_net::host_ip_version_4(), port())
 }
 
 #[cfg(test)]

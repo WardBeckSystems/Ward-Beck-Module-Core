@@ -92,14 +92,14 @@ impl FlowFiles {
     /// Tells if this flow may have its files now; a refusal is logged one time with the owner's process id, and the next
     /// question reads the file again only after a second. Why: `birth` and `new` call it before they touch a file.
     pub(crate) fn may_have_files(&self, flow_id: &str) -> bool {
-        let (next, now) = (self.refused_until.load(Ordering::Relaxed), current_tai_ns());
+        let (next, now) = (self.refused_until.load(Ordering::Relaxed), current_tai_nanoseconds());
         // A clock that was set back must not hold the question for long.
         if next > now && next - now <= ASK_AGAIN_NANOSECONDS {
             return false;
         }
         let Some(owner_writer) = owner(&self.definition_path) else {
             if self.refused_until.swap(0, Ordering::Relaxed) != 0 {
-                wbs_log::info("mxl", &format!("{}: its other writer ended; this Tap writes it now", flow_id));
+                wbs_log::information("mxl", &format!("{}: its other writer ended; this Tap writes it now", flow_id));
             }
             return true;
         };

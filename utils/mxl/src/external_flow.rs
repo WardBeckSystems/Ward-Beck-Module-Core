@@ -1,5 +1,5 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! `ExtFlow`: a flow that another writer owns, and its reader.
+//! `ExternalFlow`: a flow that another writer owns, and its reader.
 //!
 //! Why a separate file: an external flow has a different layout (the CBC (Canadian Broadcasting Corporation) MXL (Media eXchange Layer) continuous layout) from the flows that
 //! this Tap writes (write.rs). A Ward-Beck ring (ring.header + ring.data) that another process of the Tap writes (one
@@ -11,7 +11,7 @@ use super::*;
 ///
 /// Why: a module can take its input from a flow of another process or another domain.
 #[derive(Clone, Debug)]
-pub struct ExtFlow {
+pub struct ExternalFlow {
     pub flow_id: String,
     pub label: String,
     pub domain_id: String,
@@ -19,23 +19,23 @@ pub struct ExtFlow {
     pub sample_rate: u32,
     pub quantum: usize,
     pub buffer_length: usize,
-    pub dir: std::path::PathBuf,
+    pub folder: std::path::PathBuf,
 }
 
-impl ExtFlow {
+impl ExternalFlow {
     /// Opens a Ward-Beck ring that another process writes (ring.header + ring.data in `dir`). Gives None when the
     /// folder has no ring.header with the MXL1 magic or the ring is empty.
     ///
     /// Why: with one process per rack, a flow of one rack (a PL400 player, a fader output) is read by another rack
     /// (the AES67 transmitters, the router) straight from shared memory: no copy of the audio.
-    pub fn native(flow_id: &str, label: &str, domain_id: &str, folder: std::path::PathBuf) -> Option<ExtFlow> {
+    pub fn native(flow_id: &str, label: &str, domain_id: &str, folder: std::path::PathBuf) -> Option<ExternalFlow> {
         let mut header_bytes = [0u8; HEADER_SIZE];
         File::open(folder.join("ring.header")).ok()?.read_exact(&mut header_bytes).ok()?;
         let header = unpack_header(&header_bytes);
         if header.magic != HEADER_MAGIC || header.buffer_length == 0 {
             return None;
         }
-        Some(ExtFlow {
+        Some(ExternalFlow {
             flow_id: flow_id.to_string(),
             label: label.to_string(),
             domain_id: domain_id.to_string(),
@@ -43,7 +43,7 @@ impl ExtFlow {
             sample_rate: header.sample_rate,
             quantum: (header.quantum as usize).clamp(1, 48000),
             buffer_length: header.buffer_length as usize,
-            dir: folder,
+            folder,
         })
     }
 
@@ -53,12 +53,12 @@ impl ExtFlow {
     /// Why: in a split Tap a flow of another process is listed (its channels, rate, label) before its first want, as
     /// the engine lists its own unborn flows; the finder that gives it also asks its writer for the ring
     /// (`want_remote`), and the next look reads the ring.
-    pub fn unborn(flow_id: &str, definition: &Value, domain_id: &str, folder: std::path::PathBuf) -> Option<ExtFlow> {
+    pub fn unborn(flow_id: &str, definition: &Value, domain_id: &str, folder: std::path::PathBuf) -> Option<ExternalFlow> {
         if definition.get("unborn") != Some(&Value::Bool(true)) {
             return None;
         }
         let number_of = |key: &str| definition.get(key).and_then(Value::as_u64);
-        Some(ExtFlow {
+        Some(ExternalFlow {
             flow_id: flow_id.to_string(),
             label: definition.get("label").and_then(Value::as_str).unwrap_or(flow_id).to_string(),
             domain_id: domain_id.to_string(),
@@ -66,7 +66,7 @@ impl ExtFlow {
             sample_rate: number_of("sample_rate").unwrap_or(48000) as u32,
             quantum: number_of("quantum").unwrap_or(256).clamp(1, 48000) as usize,
             buffer_length: number_of("buffer_length").unwrap_or(0) as usize,
-            dir: folder,
+            folder,
         })
         .filter(|flow| flow.buffer_length > 0)
     }
@@ -74,18 +74,18 @@ impl ExtFlow {
     /// Gives true while the folder has the flow's flow_def.json (born or a listing). Why: a cache keeps a listed, unborn
     /// flow a short time (it has no ring files for `exists`).
     pub fn listed(&self) -> bool {
-        self.dir.join("flow_def.json").exists()
+        self.folder.join("flow_def.json").exists()
     }
 
     /// Gives true for a Ward-Beck ring (ring.header, no `data`). Why: the two layouts keep the head and the samples
     /// in different files.
     pub fn is_native(&self) -> bool {
-        !self.dir.join("data").exists() && self.dir.join("ring.header").exists()
+        !self.folder.join("data").exists() && self.folder.join("ring.header").exists()
     }
 
     /// Gives true while the flow's files are there. Why: a cache of flows drops a flow that its writer removed.
     pub fn exists(&self) -> bool {
-        self.dir.join("data").exists() || self.dir.join("ring.header").exists()
+        self.folder.join("data").exists() || self.folder.join("ring.header").exists()
     }
 
     /// Gives the writer's absolute head index (the u64 at 0xC8 of `data`). Gives None when the flow is gone, and for
@@ -94,7 +94,7 @@ impl ExtFlow {
     /// Why: a reader must know how far the writer is.
     pub fn write_index(&self) -> Option<u64> {
         use std::io::{Seek, SeekFrom};
-        let mut data_file = File::open(self.dir.join("data")).ok()?;
+        let mut data_file = File::open(self.folder.join("data")).ok()?;
         data_file.seek(SeekFrom::Start(0xC8)).ok()?;
         let mut bytes = [0u8; 8];
         data_file.read_exact(&mut bytes).ok()?;
@@ -112,12 +112,12 @@ impl ExtFlow {
     pub fn write_head(&self) -> Option<usize> {
         if self.is_native() {
             let mut header_bytes = [0u8; HEADER_SIZE];
-            File::open(self.dir.join("ring.header")).ok()?.read_exact(&mut header_bytes).ok()?;
+            File::open(self.folder.join("ring.header")).ok()?.read_exact(&mut header_bytes).ok()?;
             let header = unpack_header(&header_bytes);
             if !self.same_shape(&header) {
                 return None;
             }
-            readers::mark_folder(&self.dir);
+            readers::mark_folder(&self.folder);
             return Some(header.write_head as usize % self.buffer_length.max(1));
         }
         Some((self.write_index()? % self.buffer_length as u64) as usize)
@@ -135,7 +135,7 @@ impl ExtFlow {
     /// compare). Why: a cache of flows must not give a reader the shape of a ring that its writer made again.
     pub fn ring_unchanged(&self) -> bool {
         let mut header_bytes = [0u8; HEADER_SIZE];
-        match File::open(self.dir.join("ring.header")).and_then(|mut header_file| header_file.read_exact(&mut header_bytes)) {
+        match File::open(self.folder.join("ring.header")).and_then(|mut header_file| header_file.read_exact(&mut header_bytes)) {
             Ok(()) => self.same_shape(&unpack_header(&header_bytes)),
             Err(_) => true,
         }
@@ -150,9 +150,9 @@ impl ExtFlow {
         use std::io::{Seek, SeekFrom};
         let buffer_length = self.buffer_length;
         let file = if self.is_native() { "ring.data" } else { "channels" };
-        let Ok(mut ring_file) = File::open(self.dir.join(file)) else { return Vec::new() };
+        let Ok(mut ring_file) = File::open(self.folder.join(file)) else { return Vec::new() };
         if self.is_native() {
-            readers::mark_folder(&self.dir);
+            readers::mark_folder(&self.folder);
         }
         (0..self.channel_count)
             .map(|channel| {
@@ -179,7 +179,7 @@ impl ExtFlow {
 mod tests {
     use super::*;
 
-    /// A Ward-Beck ring that one process writes is read by another as an ExtFlow: format, head and samples.
+    /// A Ward-Beck ring that one process writes is read by another as an ExternalFlow: format, head and samples.
     /// Why: one process per rack reads the flows of the other racks this way (docs/PROCESSES.md §3).
     #[test]
     fn a_native_ring_reads_as_an_external_flow() {
@@ -189,14 +189,14 @@ mod tests {
         flow.set_clock_locked(false);
         flow.birth();
         write_planar(&flow, &[vec![0.25; 120], vec![-0.5; 120]]);
-        let external = ExtFlow::native("wbs-flow-rack", "RACK", "dom", std::path::PathBuf::from(flow.flow_dir())).expect("ring.header");
+        let external = ExternalFlow::native("wbs-flow-rack", "RACK", "dom", std::path::PathBuf::from(flow.flow_folder())).expect("ring.header");
         assert!(external.is_native() && external.exists());
         assert_eq!((external.channel_count, external.sample_rate, external.buffer_length), (2, 48000, 4800));
         assert_eq!(external.write_head(), Some(120));
         assert_eq!(external.write_index(), None);
         let planar = external.read_planar(0, 120);
         assert!(planar[0].iter().all(|&sample| sample == 0.25) && planar[1].iter().all(|&sample| sample == -0.5));
-        assert!(ExtFlow::native("x", "x", "dom", base.join("none")).is_none());
+        assert!(ExternalFlow::native("x", "x", "dom", base.join("none")).is_none());
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -210,8 +210,8 @@ mod tests {
         flow.set_clock_locked(false);
         flow.birth();
         write_planar(&flow, &[vec![0.0; 120], vec![0.0; 120], vec![0.0; 120], vec![0.0; 120]]);
-        let folder = std::path::PathBuf::from(flow.flow_dir());
-        let old = ExtFlow::native("wbs-flow-reshape", "RESHAPE", "dom", folder.clone()).expect("ring.header");
+        let folder = std::path::PathBuf::from(flow.flow_folder());
+        let old = ExternalFlow::native("wbs-flow-reshape", "RESHAPE", "dom", folder.clone()).expect("ring.header");
         assert_eq!(old.write_head(), Some(120));
         assert!(old.ring_unchanged());
         // The writer makes the ring again at 88.2 kHz (the header of the same folder).
@@ -222,7 +222,7 @@ mod tests {
         fs::write(folder.join("ring.header"), header_bytes).unwrap();
         assert_eq!(old.write_head(), None, "the old shape gives no head");
         assert!(!old.ring_unchanged());
-        let new = ExtFlow::native("wbs-flow-reshape", "RESHAPE", "dom", folder).expect("ring.header");
+        let new = ExternalFlow::native("wbs-flow-reshape", "RESHAPE", "dom", folder).expect("ring.header");
         assert_eq!((new.sample_rate, new.buffer_length), (88200, 8820));
         assert_eq!(new.write_head(), Some(120), "opened again, it reads the head");
         let _ = fs::remove_dir_all(&base);
