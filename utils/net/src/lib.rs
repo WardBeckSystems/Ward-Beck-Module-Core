@@ -22,7 +22,7 @@ mod mdns;
 #[cfg(feature = "mdns")]
 pub use mdns::service_daemon;
 mod send;
-pub use send::{refuse_send, GatedSocket, SendGate};
+pub use send::{refuse_send, GatedSocket, SendGate, HEADER_BYTES};
 
 use std::net::Ipv4Addr;
 use std::sync::OnceLock;

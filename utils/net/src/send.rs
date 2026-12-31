@@ -20,6 +20,9 @@ use std::time::{Duration, Instant};
 
 /// How long an answer of the system is kept. Why: a route can change (a cable is pulled) with no change of an adapter.
 const ASK_AGAIN: Duration = Duration::from_secs(2);
+/// The bytes of the IPv4 (Internet Protocol version 4) header and the UDP header of each datagram. Why: a send budget
+/// is in the bytes that go on the air, and the gate sees the bytes after these headers.
+pub const HEADER_BYTES: usize = 28;
 /// The most destinations that a gate remembers.
 const MAXIMUM_REMEMBERED: usize = 1024;
 
@@ -139,13 +142,13 @@ impl SendGate {
         way
     }
 
-    /// Takes one packet of `length` bytes to `destination`: counts it, or gives the reason why it must not go (the
-    /// adapter is local only, or its send budget is passed).
+    /// Takes one datagram of `length` bytes to `destination`: counts it with its `HEADER_BYTES`, or gives the reason why
+    /// it must not go (the adapter is local only, or its send budget is passed).
     pub fn admit(&self, destination: IpAddr, length: usize) -> Result<(), String> {
         let way = self.way(destination);
         match (way.refusal, way.account) {
             (Some(refusal), _) => Err(refusal),
-            (None, Some(account)) => account.admit(way.budget, self.traffic, length, destination.is_multicast(), Instant::now()),
+            (None, Some(account)) => account.admit(way.budget, self.traffic, length + HEADER_BYTES, destination.is_multicast(), Instant::now()),
             (None, None) => Ok(()),
         }
     }
@@ -378,7 +381,7 @@ mod tests {
         assert_eq!(refusal.to_string(), "over the send budget of adapter budget0 for budget-test (5 packets and 10000 bytes each second)");
         assert_eq!(received(), 5, "what was over the budget did not leave");
         let counted = entry("budget0", "budget-test");
-        assert_eq!((counted["packets"].as_u64(), counted["bytes"].as_u64(), counted["multicast_packets"].as_u64(), counted["dropped"].as_u64()), (Some(5), Some(25), Some(5), Some(7)));
+        assert_eq!((counted["packets"].as_u64(), counted["bytes"].as_u64(), counted["multicast_packets"].as_u64(), counted["dropped"].as_u64()), (Some(5), Some(5 * (5 + HEADER_BYTES as u64)), Some(5), Some(7)));
         // the same socket on a wire: no limit
         set_adapters_for_test(adapter("wire0", Medium::Wired, None));
         for _ in 0..40 {
@@ -410,7 +413,7 @@ mod tests {
         let mut radio = NetworkAdapter::new(1, "rate0", Medium::Wireless, &[Ipv4Addr::LOCALHOST]);
         set_adapters_for_test(Some(vec![radio.clone()]));
         let ask = |packets: f64, bytes: f64| crate::budget::refuse_rate("rate-test", Some(Ipv4Addr::LOCALHOST), GROUP.into(), packets, bytes);
-        assert_eq!(ask(1_000.0, 328_000.0).unwrap(), "adapter rate0 is wireless: local only (\"adapters\" in tap.json changes it)");
+        assert_eq!(ask(8_000.0, 608_000.0), None, "local only: the gate refuses each packet, not the start");
         (radio.policy, radio.send_budget) = (AdapterPolicy::Full, Some(Budget::WIRELESS));
         set_adapters_for_test(Some(vec![radio]));
         assert_eq!(ask(1_000.0, 328_000.0), None, "one stereo stream of 1 millisecond packets");

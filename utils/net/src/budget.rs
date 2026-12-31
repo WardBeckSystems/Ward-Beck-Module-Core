@@ -279,17 +279,15 @@ impl Account {
     }
 }
 
-/// Gives the reason why `module` must not start a sender of `packets_each_second` and `bytes_each_second` to
-/// `destination`, or None when the adapter and its budget allow it. `interface`: the address of the interface that the
-/// sender chose for its multicast (None: the system picks).
+/// Gives the reason why `module` must not start a sender of `packets_each_second` and `bytes_each_second` (with the
+/// headers, `HEADER_BYTES` a packet) to `destination`, or None when the send budget of the adapter allows it.
+/// `interface`: the address of the interface that the sender chose for its multicast (None: the system picks).
 ///
 /// Why: a transmitter knows its rate from its format, so it is refused before its first packet and not stopped after.
+/// A local only adapter gives None here: the gate refuses each packet, and lets them go when a person opens the adapter.
 pub fn refuse_rate(module: &'static str, interface: Option<std::net::Ipv4Addr>, destination: std::net::IpAddr, packets_each_second: f64, bytes_each_second: f64) -> Option<String> {
     let gate = crate::send::SendGate::new(interface).for_module(module, Traffic::Media);
     let way = gate.way(destination);
-    if way.refusal.is_some() {
-        return way.refusal;
-    }
     way.account?.refuse_more(way.budget, packets_each_second, bytes_each_second, Instant::now())
 }
 
