@@ -75,7 +75,8 @@ impl MxlFlow {
     /// Reads the frames [start, start+count) of the ring, one vector for each channel, through the read-only map
     /// (Python: flow._reader_mm slices). `count` is limited to the ring length.
     ///
-    /// A read is a want: an unborn flow is born here, and its ring is silent until its writer writes again.
+    /// A read is a want: an unborn flow is born here, and its ring is silent until its writer writes again. A look
+    /// inside `facts_only` is none: an unborn flow stays unborn and reads as silence.
     ///
     /// Why: this is the planar read of every module that reads an engine flow.
     pub fn read_planar(&self, start: usize, count: usize) -> Vec<Vec<f32>> {
@@ -90,7 +91,10 @@ impl MxlFlow {
     /// Why: the audio loops read every pass; a new vector for each read is allocator jitter that grows with the channel
     /// count (docs/ELASTIC-DSP.md R4, Tap #17).
     pub fn read_planar_into(&self, start: usize, count: usize, out: &mut Vec<Vec<f32>>) {
-        self.birth();
+        // A monitor that samples every flow must not make every ring (WardBeckSystems/WBSps.ca-Site-building-tools#132).
+        if !facts_only_now() {
+            self.birth();
+        }
         self.mark_read();
         let count = count.min(self.buffer_length);
         let maps = self.maps.read().unwrap();
@@ -102,7 +106,9 @@ impl MxlFlow {
 
     /// Reads the ring header through the PROT_READ map. Why: the API (Application Programming Interface) and the readers show the writer's state.
     pub fn header(&self) -> RingHeader {
-        self.ensure_open();
+        if !facts_only_now() {
+            self.ensure_open();
+        }
         let maps = self.maps.read().unwrap();
         let mut header_bytes = [0u8; HEADER_SIZE];
         unsafe { std::ptr::copy_nonoverlapping(maps.header_reader, header_bytes.as_mut_ptr(), HEADER_SIZE) };
