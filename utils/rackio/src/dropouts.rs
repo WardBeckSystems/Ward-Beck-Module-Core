@@ -15,8 +15,13 @@
 //!   eXchange Layer) rings) see it.
 //!
 //! Each loop takes its counter once (`counter("router")`) and calls `tick` at the top of each pass and `jump` when it
-//! skips. Nothing here allocates after the first `counter` call of a name. The log gets one line per thread at most
-//! each `LOG_EVERY`, with the counts since the last line (CM444 COMPUTER and the Logging rack read the log).
+//! skips. Nothing here allocates after the first `counter` call of a name, but the note of an input that jumped. The log
+//! gets one line per thread at most each `LOG_EVERY`, with the counts since the last line (CM444 COMPUTER and the Logging
+//! rack read the log).
+//!
+//! The line is written by a thread of its own (`dropout-log`), not by the loop: the loop only marks that a line is due
+//! and wakes that thread. Why: to write a line is to make text, take the lock of the log and write a file, and a loop
+//! that is late already must not wait for those (WardBeckSystems/WBSps.ca-Site-building-tools#64).
 //!
 //! Why: before this, a reader that fell behind jumped in silence; `overrun_count` / `underrun_count` existed but
 //! nothing counted (docs/ELASTIC-DSP.md R6, step 1). The growth of the console and the intercom must be proved to
@@ -59,6 +64,8 @@ pub struct Counts {
     logged: Mutex<(u64, u64, u64, u64)>,
     /// The inputs that jumped since the last log line.
     inputs: Mutex<Vec<Jumped>>,
+    /// The process clock of the log line that is due and not written yet; 0 = none.
+    line_due_microseconds: AtomicU64,
 }
 
 /// One input that jumped since the last log line. Why: the count alone does not tell which input to look at (Tap #62).
@@ -112,9 +119,37 @@ pub fn counter(name: &'static str) -> &'static Counts {
         quiet_logged_microseconds: AtomicU64::new(0),
         logged: Mutex::new((0, 0, 0, 0)),
         inputs: Mutex::new(Vec::new()),
+        line_due_microseconds: AtomicU64::new(0),
     }));
     all.push(counts);
+    drop(all);
+    log_thread();
     counts
+}
+
+/// Gives the thread that writes the log lines, started at the first call. None: the system gave no thread, and the lines
+/// are then not written (the counts stay).
+fn log_thread() -> Option<&'static std::thread::Thread> {
+    static THREAD: std::sync::OnceLock<Option<std::thread::Thread>> = std::sync::OnceLock::new();
+    THREAD.get_or_init(|| std::thread::Builder::new().name("dropout-log".into()).spawn(write_lines).ok().map(|handle| handle.thread().clone())).as_ref()
+}
+
+/// Writes each line that a loop marked as due, then waits until a loop wakes this thread. A line stays marked until it
+/// is written, so that a test can wait for it.
+fn write_lines() {
+    loop {
+        let all: Vec<&'static Counts> = crate::lock(&ALL).clone();
+        for counts in all {
+            let due = counts.line_due_microseconds.load(Ordering::Acquire);
+            if due != 0 {
+                counts.write_line(due);
+                // a newer mark stays for the next round
+                let _ = counts.line_due_microseconds.compare_exchange(due, 0, Ordering::AcqRel, Ordering::Acquire);
+            }
+        }
+        // the time limit: a wake between the look and the wait is not lost for long
+        std::thread::park_timeout(Duration::from_millis(500));
+    }
 }
 
 impl Counts {
@@ -212,7 +247,8 @@ impl Counts {
         text
     }
 
-    /// Writes one log line with the counts since the last line, at most each `LOG_EVERY`.
+    /// Marks that a log line is due, at most each `LOG_EVERY`, and wakes the thread that writes it. It allocates
+    /// nothing, takes no lock and writes no file.
     /// Why: the log is how the other racks and the COMPUTER see a dropout in this process.
     fn maybe_log(&self, now: u64) {
         let last = self.logged_microseconds.load(Ordering::Relaxed);
@@ -222,6 +258,14 @@ impl Counts {
         if self.logged_microseconds.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
             return;
         }
+        self.line_due_microseconds.store(now, Ordering::Release);
+        if let Some(thread) = log_thread() {
+            thread.unpark();
+        }
+    }
+
+    /// Writes the log line that was due at `now`, with the counts since the last line. The log thread calls it.
+    fn write_line(&self, now: u64) {
         let load = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
         let (late, jumps, quiet, held) = (load(&self.late), load(&self.jumps), load(&self.quiet), load(&self.held));
         let mut logged = crate::lock(&self.logged);
@@ -269,6 +313,35 @@ pub fn snapshot() -> Vec<(&'static str, u64, u64, u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wbs_pass_proof::{watch, Found};
+
+    /// Waits until the log thread wrote the line that is due. Why: the loop does not write it itself.
+    fn written(counts: &Counts) {
+        let start = Instant::now();
+        while counts.line_due_microseconds.load(Ordering::Acquire) != 0 {
+            assert!(start.elapsed() < Duration::from_secs(5), "the log thread did not take the line");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// A late pass counts, marks its line and wakes the log thread with no allocation and no file on the loop's thread;
+    /// the line is in the log all the same.
+    #[test]
+    fn a_late_pass_writes_its_line_on_another_thread() {
+        let counts = counter("test-late-line");
+        counts.tick(Duration::from_millis(1));
+        std::thread::sleep(Duration::from_millis(5));
+        let (before, _) = wbs_log::tail_since(0, 0);
+        let found = watch(|| counts.tick(Duration::from_millis(1)));
+        assert_eq!(found, Found::NOTHING, "the loop's thread");
+        assert_eq!(counts.late.load(Ordering::Relaxed), 1);
+        written(counts);
+        let lines = wbs_log::tail_since(before, 1000).1;
+        assert!(lines.iter().any(|line| line.contains("[dropouts] test-late-line: 0 dropout(s) (live-edge jumps) and 1 late pass(es) since the last line")), "{lines:?}");
+        // a plain jump is the same: counted on the loop's thread, written on the other
+        let found = watch(|| counts.jump(None));
+        assert_eq!(found, Found::NOTHING, "a jump within the time of the last line");
+    }
 
     #[test]
     fn a_late_pass_and_a_jump_are_counted() {
@@ -298,6 +371,7 @@ mod tests {
         let counts = counter("test-inputs");
         // The first jump writes a line at once; the next ones wait for the next line.
         counts.jump_on("first", 101.0, false);
+        written(counts);
         counts.jump_on("MXL67-1 (wbs-flow-master-stereo)", 113.0, false);
         counts.jump_on("MXL67-1 (wbs-flow-master-stereo)", -11.8, false);
         counts.jump_on("stn2", 105.4, true);
@@ -314,16 +388,19 @@ mod tests {
     fn quiet_skips_log_once_a_minute() {
         let counts = counter("test-quiet");
         counts.jump_on("cue1 (wbs-pod-pod16)", 63.0, true);
+        written(counts);
         let first = counts.quiet_logged_microseconds.load(Ordering::Relaxed);
         assert_ne!(first, 0, "the first quiet line is written");
         assert_eq!(*crate::lock(&counts.logged), (0, 0, 1, 0));
         // 10 seconds later (the next LOG_EVERY): no new quiet line, the skips wait for the minute.
         counts.jump_on("cue1 (wbs-pod-pod16)", 63.0, true);
         counts.maybe_log(first + LOG_EVERY.as_micros() as u64 + 1);
+        written(counts);
         assert_eq!(counts.quiet_logged_microseconds.load(Ordering::Relaxed), first);
         assert_eq!(*crate::lock(&counts.logged), (0, 0, 1, 0), "the skip waits for the next quiet line");
         // A minute after the first: one line with both.
         counts.maybe_log(first + QUIET_EVERY.as_micros() as u64 + 1);
+        written(counts);
         assert_eq!(*crate::lock(&counts.logged), (0, 0, 2, 0));
         assert_eq!(counts.take_inputs(), "");
     }
