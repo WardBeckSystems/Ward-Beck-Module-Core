@@ -17,6 +17,8 @@ publish = false
 serde_json = { version = "1", features = ["preserve_order"] }
 socket2 = { version = "0.5", features = ["all"] }
 memmap2 = "0.9"
+# Bonjour (mDNS, the multicast form of DNS (Domain Name System)): the daemon of utils/net, feature `mdns`.
+mdns-sd = { version = "0.20.3", default-features = false }
 libc = "0.2"
 ureq = { version = "2", default-features = false }
 # The APK PTP (Precision Time Protocol) sniffer. The Audio Tap patches this address to its own submodule SUB MODULE - PTP/.
