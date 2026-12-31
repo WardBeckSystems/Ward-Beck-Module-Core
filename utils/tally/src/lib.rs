@@ -11,11 +11,13 @@
 //! Files:
 //! - lib.rs (this file): the store, set(), the subscribers and the pages of changes.
 //! - tally.rs: one tally and its IS-07 messages, ids and times.
+//! - receipts.rs: who follows each tally and what each receiver confirmed (XTM (Ward-Beck XTM console) issue 451).
 //!
 //! Users: NMOS-IS-07.WBSps.ca (writes, serves), SNMP.WBSps.ca (reads all()), NDI.WBSps.ca (NDI (Network Device
 //! Interface): writes its tallies) and
 //! COMS.WBSps.ca (reads value()).
 
+pub mod receipts;
 mod tally;
 pub use tally::*;
 
@@ -73,6 +75,8 @@ pub struct Remote {
     pub all: fn() -> Vec<Tally>,
     /// `values_under` in the process of the store.
     pub values_under: fn(prefix: &str) -> HashMap<String, Value>,
+    /// `receipts::call` in the process of the store: one function for all calls of the receipts (receipts.rs).
+    pub receipts: fn(method: &str, arguments: &Value) -> Value,
 }
 
 /// The calls of the host, when the store is in another process. Why: `set`, `value` and `all` use them first.
@@ -212,6 +216,8 @@ pub fn set(path: &str, label: &str, group: &str, value: Value, from: &'static st
             let message: Out = (tally.ids().0, Arc::new(tally.state().to_string()));
             store.output_senders.retain(|out| out.send(message.clone()).is_ok());
         }
+        // Each receiver that follows the tally must now confirm this value (receipts.rs).
+        receipts::changed(path, &value, now);
         store.events.push_front(Event { at: now, path: path.into(), label: label.into(), value });
         store.events.truncate(EVENTS_MAXIMUM);
     }

@@ -19,6 +19,7 @@ pub mod blocks;
 pub mod buses;
 pub mod caller;
 pub mod command;
+pub mod health;
 pub mod inputs;
 pub mod params;
 pub mod path;
