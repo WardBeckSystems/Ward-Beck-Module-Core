@@ -17,6 +17,8 @@ pub struct ClockedWriter {
     cursor: u64,
     /// The number of times that the cursor went back to "now" after it was anchored.
     pub slips: u64,
+    /// The slips that `write_at` has seen. Why: `due` takes a slip before the write that must count it on the flow.
+    counted_slips: u64,
     /// Burst writers: the packets dropped because they came more than `HOLD_MILLISECONDS` ahead of the clock.
     pub drops: u64,
     /// Burst writers: the samples dropped or repeated, one at a time, to keep the cursor near the clock.
@@ -119,12 +121,14 @@ impl ClockedWriter {
         if frame_count == 0 {
             return;
         }
-        let (slips, written_nanoseconds) = (self.slips, flow.header().tai_timestamp_nanoseconds);
+        let written_nanoseconds = flow.header().tai_timestamp_nanoseconds;
         let at = self.place(now, frame_count, flow.sample_rate);
         write_planar_at(flow, at, channels);
-        // The cursor's jump back to "now" counts on the flow, where the slips of each flow are read (XTM.WBSps.ca#280);
-        // as for each writer, a start after a stop is no slip.
-        if self.slips > slips && crate::current_tai_nanoseconds().saturating_sub(written_nanoseconds) as f64 <= crate::DROPOUT_MAXIMUM_SECONDS * 1e9 {
+        // The cursor's jump back to "now" (here, or in the `due` before) counts on the flow, where the slips of each flow
+        // are read (XTM.WBSps.ca#280); as for each writer, a start after a stop is no slip.
+        let slipped = self.slips > self.counted_slips;
+        self.counted_slips = self.slips;
+        if slipped && crate::current_tai_nanoseconds().saturating_sub(written_nanoseconds) as f64 <= crate::DROPOUT_MAXIMUM_SECONDS * 1e9 {
             flow.count_underrun();
         }
     }
