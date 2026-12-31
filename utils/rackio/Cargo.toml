@@ -11,3 +11,6 @@ wbs-mxl.workspace = true
 wbs-common.workspace = true
 wbs-log.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+wbs-pass-proof.workspace = true

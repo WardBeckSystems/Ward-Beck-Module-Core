@@ -23,6 +23,11 @@ pub struct TestClock;
 static MOVED: AtomicU64 = AtomicU64::new(0);
 
 impl TestClock {
+    /// Sets the clock to its first second. Why: a run after another one in the same program is then the same.
+    pub fn start_again() {
+        MOVED.store(1_000_000_000, Ordering::SeqCst);
+    }
+
     /// Moves the clock on.
     pub fn advance(time: Duration) {
         MOVED.fetch_add(time.as_nanos() as u64, Ordering::SeqCst);

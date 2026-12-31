@@ -55,15 +55,11 @@ fn count(what: &str, add: impl FnOnce(&mut Found)) {
 /// `#[global_allocator] static ALLOCATOR: wbs_pass_proof::Counting = wbs_pass_proof::Counting;`
 pub struct Counting;
 
-// SAFETY: each call goes to the system allocator as it came.
+// SAFETY: each call goes to the system allocator as it came. A zeroed allocation comes through the first function.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         count("an allocation", |found| found.allocations += 1);
         System.alloc(layout)
-    }
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        count("an allocation", |found| found.allocations += 1);
-        System.alloc_zeroed(layout)
     }
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
         count("a release", |found| found.releases += 1);

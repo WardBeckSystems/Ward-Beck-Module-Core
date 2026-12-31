@@ -209,6 +209,7 @@ impl MxlFlow {
             write_head: AtomicUsize::new(0),
             write_sequence: AtomicU64::new(0),
             write_lock: Mutex::new(()),
+            unregistered: AtomicBool::new(false),
             reader_mark: readers::ReaderMark::new(Path::new(&folder)),
             clock: FlowClock::new(),
             views: FlowViews::new(channel_count),

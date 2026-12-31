@@ -18,6 +18,9 @@ const CHECK: Duration = Duration::from_secs(1);
 /// The time for which an input that failed is not taken again. Why: a loop moves as soon as the mixer runs.
 const BAN: Duration = Duration::from_secs(10);
 
+/// The room for the inputs that failed lately. Why: a pass allocates nothing; a mixer has fewer inputs.
+const BAN_ROOM: usize = 256;
+
 /// The choice of the clock, kept from block to block.
 pub struct Lead {
     rate: f64,
@@ -32,12 +35,13 @@ pub struct Lead {
 impl Lead {
     /// Makes a clock for a module at `rate` hertz.
     pub fn new(rate: u32, now: Instant) -> Lead {
-        Lead { rate: rate as f64, at: None, last: now, from: now, frames: 0, bans: Vec::new() }
+        Lead { rate: rate as f64, at: None, last: now, from: now, frames: 0, bans: Vec::with_capacity(BAN_ROOM) }
     }
 
     /// Starts again. Why: the inputs changed, or the module slept.
     pub fn reset(&mut self, now: Instant) {
-        *self = Lead::new(self.rate as u32, now);
+        (self.at, self.last, self.from, self.frames) = (None, now, now, 0);
+        self.bans.clear();
     }
 
     /// Gives the input that is the clock now (None: the wall clock). Why: a test and a face can show it.
