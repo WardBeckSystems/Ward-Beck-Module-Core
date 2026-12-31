@@ -60,6 +60,11 @@ impl Noise {
     ///
     /// The rings are in the folder of this test program (`wbs_log::test_folder`), not in the one that WBS_SHM_BASE names:
     /// two test programs can share that one, and the flows have the same names in both.
+    ///
+    /// The ring starts silent. Why: an earlier test of the same program can leave its ring of the same name, with its
+    /// noise in it, and the clock of the test starts at the same sample each time. Seen in a test of the whole
+    /// workspace (there a new flow has its ring at once, the feature `unlocked-clock` of wbs-mxl): after the allocation
+    /// test of a worker, its recording test wrote other blocks than alone, in seven crates (XTM.WBSps.ca#235).
     pub fn new(identifier: &str, channels: usize, gain: f64) -> Noise {
         std::env::remove_var("WBS_SHM_BASE");
         let home = engine();
@@ -67,6 +72,7 @@ impl Noise {
         assert!(!folder.starts_with("/dev/shm"), "never the rings of a running Audio Tap");
         let flow = Arc::new(MxlFlow::new(&folder, &home.domain_id(), identifier, &format!("NAME {identifier}"), RATE, channels, RATE as usize * 10, 256, "rack"));
         flow.birth();
+        flow.clear();
         flow.set_clock_locked(false);
         wbs_mxl::register_flow(flow.clone());
         let seed = identifier.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3));
