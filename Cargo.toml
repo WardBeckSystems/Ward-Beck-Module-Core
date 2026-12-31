@@ -41,6 +41,8 @@ wbs-plugin-build = { path = "utils/plugin-build" }
 wbs-golden = { path = "utils/golden" }
 # the proof of an audio pass: allocations, file opens, recorded blocks (dev-dependency only)
 wbs-pass-proof = { path = "utils/pass-proof" }
+# what a player tells the as-run log, from its audio pass (WardBeckSystems/WBSps.ca-Site-building-tools#169)
+wbs-as-run = { path = "utils/as-run" }
 # the contract
 wbs-plugin = { path = "plugin" }
 # the MXL (Media eXchange Layer) reader and writer
