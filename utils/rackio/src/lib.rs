@@ -29,6 +29,8 @@ pub mod manifest;
 pub mod dropouts;
 /// The pace of a loop: short passes with sound, long ones at rest (Tap #31, #38).
 pub mod pace;
+/// The solo input of a monitor module: the listen buses, their control files and the one rule (XTM issue 452).
+pub mod listen;
 use std::sync::{Arc, Mutex};
 use wbs_mxl::{engine, MxlFlow};
 
