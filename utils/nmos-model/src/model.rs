@@ -160,6 +160,22 @@ pub fn role_of(path: &str) -> String {
     if role.is_empty() { "api".into() } else { role }
 }
 
+/// The start of the paths of the input states (wbs_plugin::inputs).
+const INPUTS: &str = "inputs/";
+
+/// The first oid of the ones made from a name: 2 to the power 30. They end before 2 to the power 31, so that an oid
+/// stays a positive number also where a protocol keeps it in 32 bits with a sign (Ember+).
+pub const NAMED_OIDS: u32 = 1 << 30;
+
+/// Gives the oid that a path has by its name alone: the FNV-1a (Fowler-Noll-Vo) number of its bytes, in the range of
+/// NAMED_OIDS.
+///
+/// Why: the same name gives the same handle in every process layout and at every start.
+pub fn named_oid(path: &str) -> u32 {
+    let number = path.bytes().fold(0x811c_9dc5_u32, |number, byte| (number ^ u32::from(byte)).wrapping_mul(0x0100_0193));
+    NAMED_OIDS + (number ^ (number >> 30)) % NAMED_OIDS
+}
+
 impl Device {
     /// Makes a module's device: root block, device manager, class manager, and one endpoint object for each path.
     ///
@@ -191,15 +207,39 @@ impl Device {
         Device { module: module.into(), uuid: uuid.into(), serial: serial.into(), version: version.into(), objects, monitor_oids: BTreeMap::new() }
     }
 
+    /// The next oid that is counted up: one more than the highest so far, the oids from the names left out.
+    fn next_counted(&self) -> u32 {
+        // The oid of a monitor that went stays its own.
+        self.objects.keys().chain(self.monitor_oids.values()).filter(|oid| **oid < NAMED_OIDS).max().copied().unwrap_or(3) + 1
+    }
+
+    /// Gives the oid of an input state from its path. Two paths with the same number (about 1 in 500 000 for each
+    /// pair): the one that comes later takes the next free number.
+    fn named_oid(&self, path: &str) -> u32 {
+        let mut oid = named_oid(path);
+        while self.objects.contains_key(&oid) {
+            oid = NAMED_OIDS + (oid - NAMED_OIDS + 1) % NAMED_OIDS;
+        }
+        oid
+    }
+
     /// Adds one object for each parameter, after the API (Application Programming Interface) blocks (each with its own role: the path, "/" as "-").
+    /// A parameter that is there already (the same path) is not added again.
     ///
     /// Why: each parameter of the module is an IS-12 object.
     pub fn add_parameters(&mut self, params: &[Parameter]) {
-        // The oid of a monitor that went stays its own.
-        let mut oid = self.objects.keys().chain(self.monitor_oids.values()).max().copied().unwrap_or(3) + 1;
+        let mut oid = self.next_counted();
+        let held: std::collections::BTreeSet<String> = self.objects.values().filter_map(|object| match &object.kind { Kind::Param(parameter) => Some(parameter.path.clone()), _ => None }).collect();
         let mut roles: Vec<String> = self.objects.values().map(|object| object.role.clone()).collect();
         let mut added = Vec::new();
         for parameter in params {
+            if held.contains(&parameter.path) {
+                continue;
+            }
+            // An input state comes when its input is found, at any moment and in any order (XTM (Ward-Beck XTM
+            // console) issue 260): its oid is from its name, and it takes no number from the ones counted up.
+            let named = parameter.path.starts_with(INPUTS).then(|| self.named_oid(&parameter.path));
+            let (own, counted) = (named.unwrap_or(oid), named.is_none());
             let base = parameter.path.replace(['/', '.'], "-");
             let mut role = base.clone();
             let mut suffix = 2;
@@ -208,12 +248,12 @@ impl Device {
                 suffix += 1;
             }
             roles.push(role.clone());
-            self.objects.insert(oid, ModelObject {
-                oid, class_id: parameter_class(parameter).to_vec(), role, owner: Some(1), description: parameter.label.clone(), kind: Kind::Param(Box::new(parameter.clone())),
+            self.objects.insert(own, ModelObject {
+                oid: own, class_id: parameter_class(parameter).to_vec(), role, owner: Some(1), description: parameter.label.clone(), kind: Kind::Param(Box::new(parameter.clone())),
                 user_label: None, enabled: true, extra: BTreeMap::new(), last_result: Value::Null,
             });
-            added.push(oid);
-            oid += 1;
+            added.push(own);
+            oid += u32::from(counted);
         }
         if let Some(ModelObject { kind: Kind::Block(members), .. }) = self.objects.get_mut(&1) {
             members.extend(added);
@@ -417,7 +457,7 @@ impl Device {
     ///
     /// Why: the monitors follow the bcp008 module's list as it changes.
     pub fn sync_monitors(&mut self, list: &[Value]) -> Vec<u32> {
-        let mut next = self.objects.keys().chain(self.monitor_oids.values()).max().copied().unwrap_or(3) + 1;
+        let mut next = self.next_counted();
         let before: BTreeMap<u32, Vec<u32>> = self.objects.values().filter_map(|object| match &object.kind { Kind::Block(members) => Some((object.oid, members.clone())), _ => None }).collect();
         let mut wanted: BTreeMap<String, Vec<u32>> = BTreeMap::new();
         let mut keep: Vec<u32> = Vec::new();
@@ -560,6 +600,47 @@ mod tests {
             *self.0.lock().unwrap() = value.clone();
             Ok(json!({}))
         }
+    }
+
+    /// Why: the input states are found at any moment (XTM (Ward-Beck XTM console) issue 260). A Tap in one process, a
+    /// Tap in processes and a Tap after a restart of one process must give each object the same handle
+    /// (host/tests/racks.rs, is12_gives_the_same_devices_split_or_not).
+    #[test]
+    fn the_handles_do_not_depend_on_when_the_input_states_come() {
+        let own = |name: &str| Parameter::boolean("coms", format!("coms/{name}"), format!("COMS · {name}")).read("/api/coms", "/on");
+        let input = |name: &str, key: &str| Parameter::text("coms", format!("inputs/coms/{name}-read-1/{key}"), format!("{name} INPUT · {key}")).read("/api/inputs", "/x");
+        let handles = |device: &Device| -> BTreeMap<String, u32> { device.objects.values().filter(|object| matches!(object.kind, Kind::Param(_))).map(|object| (object.role.clone(), object.oid)).collect() };
+        // the inputs come last
+        let mut first = coms_device();
+        first.add_parameters(&[own("one"), own("two")]);
+        first.add_parameters(&[own("three")]);
+        first.add_parameters(&[input("panel", "source"), input("panel", "state"), input("turret", "state")]);
+        // the inputs come first, in another order, with the module's own parameters between them
+        let mut second = coms_device();
+        second.add_parameters(&[input("turret", "state")]);
+        second.add_parameters(&[own("one"), input("panel", "state"), own("two")]);
+        second.add_parameters(&[input("panel", "source"), own("three")]);
+        assert_eq!(handles(&first), handles(&second));
+        assert_eq!(handles(&first).len(), 6);
+        // the module's own parameters are counted up with no gap; an input state has its handle from its name
+        assert_eq!([first.objects[&6].role.as_str(), first.objects[&7].role.as_str(), first.objects[&8].role.as_str()], ["coms-one", "coms-two", "coms-three"]);
+        assert_eq!(handles(&first)["inputs-coms-panel-read-1-state"], named_oid("inputs/coms/panel-read-1/state"));
+        assert!(handles(&first).iter().filter(|(role, _)| role.starts_with("inputs-")).all(|(_, oid)| (NAMED_OIDS..2 * NAMED_OIDS).contains(oid)));
+        // every object is a member of the root block, one time; a parameter that is told again is not added again
+        second.add_parameters(&[input("panel", "source"), own("one")]);
+        assert_eq!(handles(&second), handles(&first));
+        let Kind::Block(members) = &second.objects[&1].kind else { panic!("the root is a block") };
+        assert_eq!(members.iter().filter(|member| second.objects[*member].role.starts_with("inputs-")).count(), 3);
+        // a monitor that comes later is counted up after the module's own parameters, not after an input state
+        let blocks = second.sync_monitors(&[json!({"key": "rx1", "classId": [1, 2, 2, 1], "group": "receivers", "role": "rx1", "label": "RX 1"})]);
+        assert!(!blocks.is_empty() && second.monitor_oids.values().all(|oid| *oid < NAMED_OIDS), "{:?}", second.monitor_oids);
+        // two paths with the same number: the later one takes the next
+        let taken = named_oid("inputs/coms/panel-read-1/state");
+        let mut third = coms_device();
+        let other = third.objects.remove(&3).expect("the class manager");
+        third.objects.insert(taken, other);
+        third.add_parameters(&[input("panel", "state")]);
+        assert_eq!(handles(&third)["inputs-coms-panel-read-1-state"], taken + 1);
     }
 
     #[test]

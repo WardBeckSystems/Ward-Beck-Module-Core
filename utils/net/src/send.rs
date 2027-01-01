@@ -3,19 +3,26 @@
 //! what would leave by a local only adapter (adapter.rs, Ward-Beck-Audio-Tap#183).
 //!
 //! Why: each sender made its own socket, and "no interface chosen" lets the system pick Wi-Fi. The gate asks the system
-//! which way a packet goes. On a machine with no local only adapter the gate does nothing: the sockets, their options and
-//! the packets are the same as without it.
+//! which way a packet goes. On a machine with no local only adapter and no send budget the gate refuses nothing: the
+//! sockets, their options and the packets are the same as without it.
+//!
+//! A `GatedSocket` also counts each packet in the account of its module and adapter, and keeps the send budget of the
+//! adapter (budget.rs).
 
 use crate::adapter::{adapters, any_local_only, generation, AdapterPolicy, NetworkAdapter};
+use crate::budget::{account, Account, Budget, Traffic, OTHER_MODULE};
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use std::collections::BTreeMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// How long an answer of the system is kept. Why: a route can change (a cable is pulled) with no change of an adapter.
 const ASK_AGAIN: Duration = Duration::from_secs(2);
+/// The bytes of the IPv4 (Internet Protocol version 4) header and the UDP header of each datagram. Why: a send budget
+/// is in the bytes that go on the air, and the gate sees the bytes after these headers.
+pub const HEADER_BYTES: usize = 28;
 /// The most destinations that a gate remembers.
 const MAXIMUM_REMEMBERED: usize = 1024;
 
@@ -41,18 +48,22 @@ struct Chosen {
     index: Option<u32>,
 }
 
-/// Gives the local only adapter by which a packet to `destination` would leave, or None when it may go.
-/// `way_out` tells the system's choice. Why a function of its values: the tests give the adapters and the ways.
-fn closed_way(adapters: &[NetworkAdapter], chosen: Option<Chosen>, destination: IpAddr, way_out: impl Fn(IpAddr) -> Option<IpAddr>) -> Option<&NetworkAdapter> {
+/// Gives the adapter by which a packet to `destination` would leave, or None when it stays on this machine or has no
+/// way. `way_out` tells the system's choice. Why a function of its values: the tests give the adapters and the ways.
+fn adapter_of_way(adapters: &[NetworkAdapter], chosen: Option<Chosen>, destination: IpAddr, way_out: impl Fn(IpAddr) -> Option<IpAddr>) -> Option<&NetworkAdapter> {
     // to this machine itself: the packet leaves by no adapter
     if destination.is_loopback() || with_address(adapters, destination).is_some() {
         return None;
     }
-    let adapter = match chosen.filter(|_| destination.is_multicast()) {
+    match chosen.filter(|_| destination.is_multicast()) {
         Some(Chosen { address, index }) => adapters.iter().find(|adapter| Some(adapter.index) == index).or_else(|| with_address(adapters, address.into())),
         None => with_address(adapters, way_out(destination)?),
-    };
-    adapter.filter(|adapter| adapter.policy == AdapterPolicy::LocalOnly)
+    }
+}
+
+/// Gives the local only adapter by which a packet to `destination` would leave, or None when it may go.
+fn closed_way(adapters: &[NetworkAdapter], chosen: Option<Chosen>, destination: IpAddr, way_out: impl Fn(IpAddr) -> Option<IpAddr>) -> Option<&NetworkAdapter> {
+    adapter_of_way(adapters, chosen, destination, way_out).filter(|adapter| adapter.policy == AdapterPolicy::LocalOnly)
 }
 
 /// Gives the reason why a multicast join on `address` is refused by its adapter (UNSPECIFIED: the system picks for
@@ -68,11 +79,30 @@ pub(crate) fn refuse_group(group: Ipv4Addr, address: Ipv4Addr) -> Option<String>
 /// An answer that the gate gave: the generation of the adapters, the time, and the refusal.
 type Answer = (u64, Instant, Option<String>);
 
+/// The way of the packets to one destination: the refusal of its adapter, and the account and the budget there.
+#[derive(Clone, Default)]
+pub(crate) struct Way {
+    /// the reason why nothing may leave by the adapter
+    pub(crate) refusal: Option<String>,
+    /// None: the packets stay on this machine, or have no way
+    pub(crate) account: Option<Arc<Account>>,
+    pub(crate) budget: Option<Budget>,
+}
+
 /// The gate of one sender.
-#[derive(Default)]
 pub struct SendGate {
     chosen: Option<Chosen>,
     answers: Mutex<BTreeMap<IpAddr, Answer>>,
+    /// the name under which the packets are counted
+    module: &'static str,
+    traffic: Traffic,
+    ways: Mutex<BTreeMap<IpAddr, (u64, Instant, Way)>>,
+}
+
+impl Default for SendGate {
+    fn default() -> SendGate {
+        SendGate { chosen: None, answers: Mutex::default(), module: OTHER_MODULE, traffic: Traffic::default(), ways: Mutex::default() }
+    }
 }
 
 impl SendGate {
@@ -80,7 +110,55 @@ impl SendGate {
     /// picks).
     pub fn new(interface: Option<Ipv4Addr>) -> SendGate {
         let index = |address: Ipv4Addr| with_address(&adapters(), address.into()).map(|adapter| adapter.index).filter(|index| *index != 0);
-        SendGate { chosen: interface.map(|address| Chosen { address, index: index(address) }), answers: Mutex::default() }
+        SendGate { chosen: interface.map(|address| Chosen { address, index: index(address) }), ..SendGate::default() }
+    }
+
+    /// Names the module of the sender and what it sends. Why: the packets are counted for each module, and a budget
+    /// stops media where it drops an announcement (budget.rs).
+    pub fn for_module(mut self, module: &'static str, traffic: Traffic) -> SendGate {
+        (self.module, self.traffic) = (module, traffic);
+        self
+    }
+
+    /// Gives the way to `destination` now: asked again after a change of the adapters and each `ASK_AGAIN`.
+    pub(crate) fn way(&self, destination: IpAddr) -> Way {
+        let (generation, now) = (generation(), Instant::now());
+        let mut ways = self.ways.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((asked, at, way)) = ways.get(&destination) {
+            if *asked == generation && now.saturating_duration_since(*at) < ASK_AGAIN {
+                return way.clone();
+            }
+        }
+        if ways.len() >= MAXIMUM_REMEMBERED {
+            ways.clear();
+        }
+        let adapters = adapters();
+        let way = match adapter_of_way(&adapters, self.chosen, destination, way_out) {
+            Some(adapter) if adapter.policy == AdapterPolicy::LocalOnly => Way { refusal: Some(adapter.refusal()), account: None, budget: None },
+            Some(adapter) => Way { refusal: None, account: Some(account(&adapter.name, self.module)), budget: adapter.send_budget },
+            None => Way::default(),
+        };
+        ways.insert(destination, (generation, now, way.clone()));
+        way
+    }
+
+    /// Takes one datagram of `length` bytes to `destination`: counts it with its `HEADER_BYTES`, or gives the reason why
+    /// it must not go (the adapter is local only, or its send budget is passed).
+    pub fn admit(&self, destination: IpAddr, length: usize) -> Result<(), String> {
+        let way = self.way(destination);
+        match (way.refusal, way.account) {
+            (Some(refusal), _) => Err(refusal),
+            (None, Some(account)) => account.admit(way.budget, self.traffic, length + HEADER_BYTES, destination.is_multicast(), Instant::now()),
+            (None, None) => Ok(()),
+        }
+    }
+
+    /// Counts a packet to `destination` that the system did not take.
+    fn count_error(&self, destination: IpAddr) {
+        let ways = self.ways.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((_, _, Way { account: Some(account), .. })) = ways.get(&destination) {
+            account.count_error();
+        }
     }
 
     /// Gives the reason why nothing may be sent to `destination` now, or None when it may.
@@ -123,6 +201,13 @@ impl GatedSocket {
         GatedSocket { socket, gate: SendGate::new(None) }
     }
 
+    /// Names the module of the sender and what it sends (`SendGate::for_module`). The name stays through
+    /// `set_interface`.
+    pub fn for_module(mut self, module: &'static str, traffic: Traffic) -> GatedSocket {
+        self.gate = self.gate.for_module(module, traffic);
+        self
+    }
+
     /// Puts a socket behind the gate that is bound to `address`, so that its multicast leaves by that interface already.
     pub fn bound_to(socket: Socket, address: Ipv4Addr) -> GatedSocket {
         GatedSocket { socket, gate: SendGate::new(Some(address)) }
@@ -144,7 +229,7 @@ impl GatedSocket {
     /// address is not one of this machine.
     pub fn set_interface(&mut self, interface: Option<Ipv4Addr>) -> io::Result<()> {
         self.socket.set_multicast_if_v4(&interface.unwrap_or(Ipv4Addr::UNSPECIFIED))?;
-        self.gate = SendGate::new(interface);
+        self.gate = SendGate::new(interface).for_module(self.gate.module, self.gate.traffic);
         Ok(())
     }
 
@@ -153,12 +238,13 @@ impl GatedSocket {
         &self.socket
     }
 
-    /// Sends one datagram, or gives an error of the kind `Unsupported` when it would leave by a local only adapter.
+    /// Sends one datagram, or gives an error of the kind `Unsupported` when it would leave by a local only adapter or
+    /// pass the send budget of its adapter.
     pub fn send_to(&self, datagram: &[u8], destination: impl Into<SocketAddr>) -> io::Result<usize> {
         let destination = destination.into();
-        match self.gate.refusal(destination.ip()) {
-            Some(refusal) => Err(io::Error::new(io::ErrorKind::Unsupported, refusal)),
-            None => self.socket.send_to(datagram, &SockAddr::from(destination)),
+        match self.gate.admit(destination.ip(), datagram.len()) {
+            Err(refusal) => Err(io::Error::new(io::ErrorKind::Unsupported, refusal)),
+            Ok(()) => self.socket.send_to(datagram, &SockAddr::from(destination)).inspect_err(|_| self.gate.count_error(destination.ip())),
         }
     }
 
@@ -263,6 +349,77 @@ mod tests {
         set_adapters_for_test(adapter(Medium::Wired));
         socket.send_to(b"again", destination).unwrap();
         assert_eq!(receiver.recv(&mut buffer).unwrap(), 5);
+        set_adapters_for_test(None);
+    }
+
+    /// Gives the entry of GET /api/ports for the module `module` on the adapter `adapter`.
+    fn entry(adapter: &str, module: &str) -> serde_json::Value {
+        let sends = crate::budget::sends_json();
+        sends.as_array().unwrap().iter().find(|entry| entry["adapter"] == adapter && entry["module"] == module).cloned().unwrap_or_default()
+    }
+
+    /// A wireless adapter that a person opened, with a small budget: the packets over it do not reach the receiver, the
+    /// counts say so, and a wired adapter has no limit and the same bytes as before.
+    #[test]
+    fn a_socket_keeps_the_send_budget_of_its_adapter() {
+        let _serial = profile::serial();
+        let adapter = |name: &str, medium, budget| {
+            let mut adapter = NetworkAdapter::new(1, name, medium, &[Ipv4Addr::LOCALHOST]);
+            (adapter.policy, adapter.send_budget) = (AdapterPolicy::Full, budget);
+            Some(vec![adapter])
+        };
+        let (receiver, destination) = receiver();
+        receiver.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        let received = || std::iter::from_fn(|| receiver.recv(&mut [0u8; 64]).ok()).count();
+        set_adapters_for_test(adapter("budget0", Medium::Wireless, Some(Budget { packets: 5, bytes: 10_000 })));
+        let mut socket = GatedSocket::new(Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).unwrap()).for_module("budget-test", Traffic::Announcement);
+        socket.set_interface(Some(Ipv4Addr::LOCALHOST)).unwrap();
+        let results: Vec<_> = (0..12).map(|_| socket.send_to(b"radio", destination)).collect();
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 5);
+        let refusal = results[11].as_ref().unwrap_err();
+        assert_eq!(refusal.kind(), io::ErrorKind::Unsupported);
+        assert_eq!(refusal.to_string(), "over the send budget of adapter budget0 for budget-test (5 packets and 10000 bytes each second)");
+        assert_eq!(received(), 5, "what was over the budget did not leave");
+        let counted = entry("budget0", "budget-test");
+        assert_eq!((counted["packets"].as_u64(), counted["bytes"].as_u64(), counted["multicast_packets"].as_u64(), counted["dropped"].as_u64()), (Some(5), Some(5 * (5 + HEADER_BYTES as u64)), Some(5), Some(7)));
+        // the same socket on a wire: no limit
+        set_adapters_for_test(adapter("wire0", Medium::Wired, None));
+        for _ in 0..40 {
+            assert_eq!(socket.send_to(b"wired", destination).unwrap(), 5);
+        }
+        assert_eq!(received(), 40);
+        assert_eq!(entry("wire0", "budget-test")["packets"].as_u64(), Some(40));
+        // media is stopped, and stays stopped
+        set_adapters_for_test(adapter("budget1", Medium::Wireless, Some(Budget { packets: 5, bytes: 10_000 })));
+        let stream = GatedSocket::bound_to(Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).unwrap(), Ipv4Addr::LOCALHOST).for_module("budget-test", Traffic::Media);
+        stream.socket().set_multicast_if_v4(&Ipv4Addr::LOCALHOST).unwrap();
+        assert_eq!((0..8).filter(|_| stream.send_to(b"media", destination).is_ok()).count(), 5);
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(stream.send_to(b"media", destination).unwrap_err().to_string().contains("stopped until the Tap starts again"));
+        assert!(entry("budget1", "budget-test")["stopped"].is_string());
+        assert_eq!(crate::budget::send_warnings(&crate::budget::sends_json()).len(), 1);
+        // to this machine itself nothing is counted or limited
+        let own = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        for _ in 0..20 {
+            stream.send_to(b"own", own.local_addr().unwrap()).unwrap();
+        }
+        set_adapters_for_test(None);
+    }
+
+    /// The rate of a transmitter is asked before it starts.
+    #[test]
+    fn a_transmitter_is_refused_before_it_starts() {
+        let _serial = profile::serial();
+        let mut radio = NetworkAdapter::new(1, "rate0", Medium::Wireless, &[Ipv4Addr::LOCALHOST]);
+        set_adapters_for_test(Some(vec![radio.clone()]));
+        let ask = |packets: f64, bytes: f64| crate::budget::refuse_rate("rate-test", Some(Ipv4Addr::LOCALHOST), GROUP.into(), packets, bytes);
+        assert_eq!(ask(8_000.0, 608_000.0), None, "local only: the gate refuses each packet, not the start");
+        (radio.policy, radio.send_budget) = (AdapterPolicy::Full, Some(Budget::WIRELESS));
+        set_adapters_for_test(Some(vec![radio]));
+        assert_eq!(ask(1_000.0, 328_000.0), None, "one stereo stream of 1 millisecond packets");
+        assert!(ask(8_000.0, 608_000.0).unwrap().contains("more than the send budget of adapter rate0"));
+        set_adapters_for_test(Some(vec![NetworkAdapter::new(1, "rate1", Medium::Wired, &[Ipv4Addr::LOCALHOST])]));
+        assert_eq!(ask(80_000.0, 60_800_000.0), None, "a wire has no budget");
         set_adapters_for_test(None);
     }
 

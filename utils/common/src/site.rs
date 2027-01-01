@@ -138,16 +138,16 @@ fn binary_folder(tap_binary: Option<std::ffi::OsString>, current_executable: Opt
     binary.and_then(|binary| binary.parent().map(Path::to_path_buf)).unwrap_or_default()
 }
 
-/// Runs the lookup with the command line, the environment, tap.json and the folders. Why: `init` and found call it.
+/// Runs the lookup with the command line, the environment, tap.json and the folders. Why: `initialise` and found call it.
 fn find(arguments: &[String]) -> Site {
     let executable_folder = binary_folder(std::env::var_os("WBS_TAP_BINARY"), std::env::current_exe().ok());
     let configured = crate::profile::configuration().site;
     resolve(crate::profile::flag_value(arguments, "--site"), &Environment::from_process(), configured.as_deref(), &executable_folder, &data_folder())
 }
 
-/// Finds the site one time, at start (main, after `profile::init`), and logs the result.
+/// Finds the site one time, at start (main, after `profile::initialise`), and logs the result.
 /// Why: `--site` is only on the command line, so main must give the arguments.
-pub fn init(arguments: &[String]) {
+pub fn initialise(arguments: &[String]) {
     // The first call wins, so this fills the lock before any getter can fill it without the arguments.
     let _ = FOUND.get_or_init(|| RwLock::new(find(arguments)));
     let current = found();
@@ -158,7 +158,7 @@ pub fn init(arguments: &[String]) {
     }
 }
 
-/// Gives the lock of the result. Without `init`, it looks without arguments. Why: the getters and repoint use it.
+/// Gives the lock of the result. Without `initialise`, it looks without arguments. Why: the getters and repoint use it.
 fn lock() -> &'static RwLock<Site> {
     FOUND.get_or_init(|| RwLock::new(find(&[])))
 }
