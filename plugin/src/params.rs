@@ -20,7 +20,10 @@
 //! - `on_air` (it can take signal off air: LOGIC needs ARM to drive it),
 //! - `without_undo` (a listen key or a clear key: its changes are not in the change log),
 //! - `two_presses` (the row of the table of two_presses.rs: a page asks for a second press while ON AIR),
-//! - `own_tally` (its module sets its tally itself, at once; IS-07 writes the registry value only when the tally is quiet).
+//! - `own_tally` (its module sets its tally itself, at once; IS-07 writes the registry value only when the tally is quiet),
+//! - `covers` (a key that changes many settings at once, as the A / B key of an equaliser: when it changes, the
+//!   changes of the parameters below the path that it names, read in the same pass, are not in the change log. The
+//!   press is then one line of the log, and one undo).
 //!
 //! The registry reads the values itself (no page is necessary). It reads each GET path one time for each tick
 //! (250 milliseconds while someone looks, else 2 seconds). It reads at once after a POST to a path that sets a parameter.
@@ -104,12 +107,14 @@ pub struct Parameter {
     pub two_presses: Option<&'static str>,
     /// its module sets the tally of this path itself, at once (`wbs_tally::set`), faster than the registry reads
     pub own_tally: bool,
+    /// a key that changes many settings at once: the start of the paths whose changes its own change stands for
+    pub covers: Option<String>,
 }
 
 impl Parameter {
     /// Makes a parameter with no read, no write and not on air. Why: the public makers below call it.
     fn new(module: &'static str, path: impl Into<String>, label: impl Into<String>, kind: Kind) -> Parameter {
-        Parameter { path: path.into(), label: label.into(), module, kind, get: None, set: None, on_air: false, momentary: false, without_undo: false, two_presses: None, own_tally: false }
+        Parameter { path: path.into(), label: label.into(), module, kind, get: None, set: None, on_air: false, momentary: false, without_undo: false, two_presses: None, own_tally: false, covers: None }
     }
     /// Makes a boolean parameter. Why: an on/off key.
     pub fn boolean(module: &'static str, path: impl Into<String>, label: impl Into<String>) -> Parameter {
@@ -170,6 +175,13 @@ impl Parameter {
     /// tally was quiet for a second, so the two writers do not make the tally flick.
     pub fn own_tally(mut self) -> Parameter {
         self.own_tally = true;
+        self
+    }
+    /// Marks a key that changes many settings at once: `below` is the start of their paths ("racks/m462b-11/").
+    /// Why: the A / B key of an equaliser changes each of its settings. With the mark the change log gets the key's
+    /// own change only, so one undo gives the earlier letter, and with it each setting (XTM (Ward-Beck XTM console) issue 445).
+    pub fn covers(mut self, below: impl Into<String>) -> Parameter {
+        self.covers = Some(below.into());
         self
     }
 
@@ -263,6 +275,10 @@ impl Parameter {
         }
         if self.own_tally {
             description.insert("own_tally".into(), json!(true));
+        }
+        // The same for a key that stands for the changes of the parameters below a path.
+        if let Some(below) = &self.covers {
+            description.insert("covers".into(), json!(below));
         }
         description.insert("value".into(), value.clone());
         description.insert("rev".into(), json!(rev));
@@ -398,6 +414,7 @@ impl Parameter {
             without_undo: json.get("without_undo").and_then(Value::as_bool).unwrap_or(false),
             two_presses: text_of("two_presses").and_then(crate::two_presses::row).map(|listed| listed.row),
             own_tally: json.get("own_tally").and_then(Value::as_bool).unwrap_or(false),
+            covers: text_of("covers").map(String::from),
         })
     }
 }
@@ -566,7 +583,16 @@ fn apply(get: &str, answer: &Value, who: &Who) -> usize {
             }
         }
     }
+    // A key that `covers` the parameters below a path changed in this pass: its own change stands for theirs.
+    let covered: Vec<(String, String)> = changes
+        .iter()
+        .filter_map(|change| {
+            let parameter = registry.parameters.iter().find(|parameter| parameter.path == change.path)?;
+            Some((change.path.clone(), parameter.covers.clone()?))
+        })
+        .collect();
     drop(registry);
+    changes.retain(|change| !covered.iter().any(|(key, below)| change.path != *key && change.path.starts_with(below.as_str())));
     if !changes.is_empty() {
         let mut log = rewindle::log();
         for change in changes {
@@ -852,6 +878,35 @@ mod tests {
         apply("/api/rw", &json!({"level": -3.0, "meter": -18.0}), &Who::named("tap"));
         registry().poked.remove("/api/rw");
         assert_eq!(of("rw/1/level").last().unwrap().who.name, "xtm:p");
+    }
+
+    #[test]
+    fn a_key_that_covers_its_settings_is_one_line_of_the_log_and_keeps_its_mark() {
+        declare(vec![
+            Parameter::options("cv", "cv/1/pair", "CV 1 · A / B", &["A", "B"]).read("/api/cv", "/pair").write("/api/cv", r#"{"use": $v}"#).covers("cv/1/"),
+            Parameter::number("cv", "cv/1/gain", "CV 1 · GAIN", -20.0, 20.0, "dB", 0.1).read("/api/cv", "/gain").write("/api/cv", r#"{"gain": $v}"#),
+            Parameter::boolean("cv", "cv/1/on", "CV 1 · IN").read("/api/cv", "/on").write("/api/cv", r#"{"on": $v}"#),
+            Parameter::number("cv", "cv/2/gain", "CV 2 · GAIN", -20.0, 20.0, "dB", 0.1).read("/api/cv", "/other").write("/api/cv", r#"{"other": $v}"#),
+        ]);
+        let of = |path: &str| rewindle::log().changes.iter().filter(|change| change.path == path).cloned().collect::<Vec<_>>();
+        apply("/api/cv", &json!({"pair": "A", "gain": 3.0, "on": true, "other": 0.0}), &Who::named("tap"));
+        // The key changes: the two settings of its module follow in the same read, and another module changes too.
+        apply("/api/cv", &json!({"pair": "B", "gain": -2.0, "on": false, "other": 1.0}), &Who::named("xtm:a"));
+        assert_eq!((of("cv/1/pair").len(), of("cv/1/gain").len(), of("cv/1/on").len(), of("cv/2/gain").len()), (1, 0, 0, 1), "one line for the press; another module keeps its line");
+        assert_eq!((of("cv/1/pair")[0].old.clone(), of("cv/1/pair")[0].new.clone()), (json!("A"), json!("B")), "its undo gives the earlier letter");
+        // The values still follow: only the log leaves them out.
+        assert_eq!((value("cv/1/gain"), value("cv/1/on")), (json!(-2.0), json!(false)));
+        // A setting that changes with no press of the key is logged as before.
+        apply("/api/cv", &json!({"pair": "B", "gain": 4.0, "on": false, "other": 1.0}), &Who::named("xtm:a"));
+        assert_eq!(of("cv/1/gain").len(), 1);
+        // The mark goes over to another process and back; a parameter without it has no such key.
+        let entry = find("cv/1/pair").unwrap();
+        let described = entry.param.json(&entry.value, entry.rev);
+        assert_eq!(described["covers"], json!("cv/1/"));
+        assert_eq!(Parameter::from_json(&described).unwrap().covers.as_deref(), Some("cv/1/"));
+        let plain = find("cv/1/gain").unwrap();
+        assert!(plain.param.json(&plain.value, plain.rev).get("covers").is_none());
+        assert!(Parameter::from_json(&plain.param.json(&plain.value, plain.rev)).unwrap().covers.is_none());
     }
 
     #[test]
