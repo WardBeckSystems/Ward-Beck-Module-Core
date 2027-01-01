@@ -33,8 +33,10 @@ use std::time::{Duration, Instant};
 
 /// The owner of the inputs that are no module's own.
 const SHARED: &str = "inputs";
-/// The views of the page that measure a source of their own (their names in the page's footer keys).
-pub const VIEWS: [&str; 3] = ["loudness", "analyzer", "data"];
+/// The views of the page that measure a source of their own (their names in the page's footer keys), and the first
+/// meter of each of the first four meter bridges of the builder (XTM issue 454). A bridge has no plugin: as the
+/// views, the page reports what its meter reads. With no report a bridge reads `null`; nothing is made up.
+pub const VIEWS: [&str; 7] = ["loudness", "analyzer", "data", "bridge-1", "bridge-2", "bridge-3", "bridge-4"];
 /// What an input can be. `null`: nothing is connected.
 const STATES: [&str; 4] = ["null", "connected", "silent", "active"];
 /// A peak above this, in decibels of full scale, is signal.
@@ -307,6 +309,19 @@ mod tests {
         params::refresh(None);
         assert_eq!(params::value("inputs/views/data/state"), json!("null"));
         assert_eq!(params::value("inputs/views/data/level_db"), Value::Null);
+    }
+
+    #[test]
+    fn a_meter_bridge_reads_null_with_no_report_and_its_report_runs_out() {
+        let at = Instant::now();
+        for bridge in ["bridge-1", "bridge-2", "bridge-3", "bridge-4"] {
+            assert_eq!(answer(&Held::default(), &[], at)["views"][bridge], json!({"source": null, "state": "null", "level_db": null}));
+        }
+        report(r#"{"view": "bridge-2", "source": "PROGRAM", "state": "active", "level_db": -18.04}"#, at).unwrap();
+        assert!(report(r#"{"view": "bridge-5", "state": "active"}"#, at).is_err());
+        assert_eq!(answer(&held(), &[], at)["views"]["bridge-2"], json!({"source": "PROGRAM", "state": "active", "level_db": -18.0}));
+        assert_eq!(answer(&held(), &[], at)["views"]["bridge-1"]["state"], "null");
+        assert_eq!(answer(&held(), &[], at + REPORT_HOLDS)["views"]["bridge-2"]["state"], "null");
     }
 
     #[test]
