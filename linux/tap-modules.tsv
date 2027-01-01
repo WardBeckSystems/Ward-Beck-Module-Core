@@ -52,8 +52,8 @@ recording-player	PLAYOUT	-	sprockets
 -	PLAYOUT	crowd,laff	-
 timer	SHOWS	sportscontrol,show1,show2,show3,show4,show5,show6,show7,show8,show9,show10,show11,show12,show13,show14,show15,show16,show17,show18,show19,show20,show21,show22,show23,show24	-
 timer	INTERCOM	crew	-
-faders	CONSOLE	fadersroute,faders,consoleeq,channelpath	filters
-statebase	CONSOLE	snapshots	-
+faders	CONSOLE	fadersroute,faders,auxiliarysends,consoleeq,channelpath	filters
+statebase	CONSOLE	owncontrols,snapshots	-
 -	CONSOLE	members	-
 faders	SUMMING	summing,summingfx,gca	filters
 a566	MIXERS	a566	-
@@ -68,6 +68,7 @@ filters	EFFECTS	reverb,longdelay	-
 cld	EFFECTS	cld	-
 sprockets	RECORDING	sprockets	ntp
 delivery	RECORDING	-	sprockets
+catalogue	RECORDING	assets	-
 statebase	RECORDING	statebase,automation	-
 diagnostics	RECORDING	logging	-
 filters	TIMERS	gangdelay	-
