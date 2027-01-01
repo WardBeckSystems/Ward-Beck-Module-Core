@@ -470,6 +470,11 @@ pub trait Ntp: Send + Sync {
     fn status(&self) -> Value {
         Value::Object(Map::new())
     }
+    /// Gives the clock source that the computer follows and its fall (GET /api/clock-source; XTM (Ward-Beck XTM
+    /// console) issue WardBeckSystems/XTM.WBSps.ca#447). An empty object: the Tap has no such judgement.
+    fn clock_source(&self) -> Value {
+        Value::Object(Map::new())
+    }
 }
 slot!(Ntp, ntp, provide_ntp, NTP, NoNtp);
 
